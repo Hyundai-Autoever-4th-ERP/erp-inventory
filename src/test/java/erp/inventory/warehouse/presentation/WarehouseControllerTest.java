@@ -41,9 +41,9 @@ class WarehouseControllerTest {
     void getWarehouses() throws Exception {
         mockMvc.perform(get("/api/inventory/warehouses"))                // GET 요청 보내기
                 .andExpect(status().isOk())                                         // 200 OK
-                .andExpect(jsonPath("$").isArray())                       // 응답이 배열 [ ... ]
-                .andExpect(jsonPath("$[*].code", hasItem("WH-HQ-001")))   // 코드 중에 WH-HQ-001이 있다
-                .andExpect(jsonPath("$[0].type").exists());               // 첫 항목에 type 필드가 있다
+                .andExpect(jsonPath("$.data").isArray())                       // 응답이 배열 [ ... ]
+                .andExpect(jsonPath("$.data[*].code", hasItem("WH-HQ-001")))   // 코드 중에 WH-HQ-001이 있다
+                .andExpect(jsonPath("$.data[0].type").exists());               // 첫 항목에 type 필드가 있다
     }
 
     @Test
@@ -57,9 +57,9 @@ class WarehouseControllerTest {
 
         mockMvc.perform(get("/api/inventory/warehouses/{warehouseId}", hq.getId()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(hq.getId()))
-                .andExpect(jsonPath("$.code").value("WH-HQ-001"))
-                .andExpect(jsonPath("$.type").value("HQ"));
+                .andExpect(jsonPath("$.data.id").value(hq.getId()))
+                .andExpect(jsonPath("$.data.code").value("WH-HQ-001"))
+                .andExpect(jsonPath("$.data.type").value("HQ"));
     }
 
     @Test
@@ -68,7 +68,8 @@ class WarehouseControllerTest {
         // Long 최댓값: 실제로 존재할 리 없는 id
         mockMvc.perform(get("/api/inventory/warehouses/{warehouseId}", Long.MAX_VALUE))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("WAREHOUSE_NOT_FOUND"))
-                .andExpect(jsonPath("$.message").value("창고를 찾을 수 없습니다."));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("WAREHOUSE_NOT_FOUND"))
+                .andExpect(jsonPath("$.error.message").value("창고를 찾을 수 없습니다."));
     }
 }

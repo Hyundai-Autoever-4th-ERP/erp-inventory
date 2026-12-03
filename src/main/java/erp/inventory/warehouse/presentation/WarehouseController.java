@@ -1,5 +1,6 @@
 package erp.inventory.warehouse.presentation;
 
+import erp.inventory.global.response.ApiResponse;
 import erp.inventory.warehouse.application.WarehouseService;
 import erp.inventory.warehouse.application.dto.WarehouseResponse;
 import java.util.List;
@@ -21,13 +22,13 @@ public class WarehouseController {
 
     // W2. 창고 목록 조회: GET /api/inventory/warehouses
     @GetMapping
-    public List<WarehouseResponse> getWarehouses() {
-        return warehouseService.getWarehouses();
+    public ApiResponse<List<WarehouseResponse>> getWarehouses() {
+        return ApiResponse.success(warehouseService.getWarehouses());
     }
 
     // W3. 창고 상세 조회: GET /api/inventory/warehouses/{warehouseId}
     @GetMapping("/{warehouseId}")
-    public WarehouseResponse getWarehouse(@PathVariable Long warehouseId) { // URL의 {warehouseId} 값을 받음
-        return warehouseService.getWarehouse(warehouseId);
+    public ApiResponse<WarehouseResponse> getWarehouse(@PathVariable Long warehouseId) { // URL의 {warehouseId} 값을 받음
+        return ApiResponse.success(warehouseService.getWarehouse(warehouseId));
     }
 }
