@@ -1,8 +1,13 @@
 package erp.inventory.warehouse.application;
 
+import erp.inventory.global.exception.BusinessException;
+import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.warehouse.application.dto.WarehouseResponse;
+import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
+
 import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,5 +27,12 @@ public class WarehouseService {
         return warehouseRepository.findAllByOrderByCodeAsc().stream()
                 .map(WarehouseResponse::from)   // 엔티티 하나하나를 DTO로 변환
                 .toList();
+    }
+
+    // W3. 창고 상세 조회. 없으면 WAREHOUSE_NOT_FOUND 예외
+    public WarehouseResponse getWarehouse(Long warehouseId) {
+        Warehouse warehouse = warehouseRepository.findById(warehouseId)  // Optional<Warehouse> 반환
+                .orElseThrow(() -> new BusinessException(ErrorCode.WAREHOUSE_NOT_FOUND));
+        return WarehouseResponse.from(warehouse);
     }
 }

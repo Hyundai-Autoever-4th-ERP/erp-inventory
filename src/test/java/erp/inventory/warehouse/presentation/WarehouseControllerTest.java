@@ -5,6 +5,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import erp.inventory.warehouse.domain.Warehouse;
+import erp.inventory.warehouse.domain.WarehouseRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,9 @@ class WarehouseControllerTest {
     @Autowired
     private WebApplicationContext context;
 
+    @Autowired
+    private WarehouseRepository warehouseRepository;
+
     private MockMvc mockMvc;
 
     // 각 테스트 전에 스프링 컨텍스트로 MockMvc(가짜 HTTP 클라이언트)를 만든다.
@@ -39,5 +44,31 @@ class WarehouseControllerTest {
                 .andExpect(jsonPath("$").isArray())                       // 응답이 배열 [ ... ]
                 .andExpect(jsonPath("$[*].code", hasItem("WH-HQ-001")))   // 코드 중에 WH-HQ-001이 있다
                 .andExpect(jsonPath("$[0].type").exists());               // 첫 항목에 type 필드가 있다
+    }
+
+    @Test
+    @DisplayName("GET /api/inventory/warehouses/{warehouseId} 요청 시 창고 상세를 응답한다")
+    void getWarehouse() throws Exception {
+        // id는 환경마다 다르므로 코드로 실제 id를 찾아서 쓴다.
+        Warehouse hq = warehouseRepository.findAllByOrderByCodeAsc().stream()
+                .filter(warehouse -> warehouse.getCode().equals("WH-HQ-001"))
+                .findFirst()
+                .orElseThrow();
+
+        mockMvc.perform(get("/api/inventory/warehouses/{warehouseId}", hq.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(hq.getId()))
+                .andExpect(jsonPath("$.code").value("WH-HQ-001"))
+                .andExpect(jsonPath("$.type").value("HQ"));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 창고를 조회하면 404와 에러 코드를 응답한다")
+    void getWarehouseNotFound() throws Exception {
+        // Long 최댓값: 실제로 존재할 리 없는 id
+        mockMvc.perform(get("/api/inventory/warehouses/{warehouseId}", Long.MAX_VALUE))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("WAREHOUSE_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("창고를 찾을 수 없습니다."));
     }
 }

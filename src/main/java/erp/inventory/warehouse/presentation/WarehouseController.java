@@ -5,6 +5,7 @@ import erp.inventory.warehouse.application.dto.WarehouseResponse;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -22,5 +23,11 @@ public class WarehouseController {
     @GetMapping
     public List<WarehouseResponse> getWarehouses() {
         return warehouseService.getWarehouses();
+    }
+
+    // W3. 창고 상세 조회: GET /api/inventory/warehouses/{warehouseId}
+    @GetMapping("/{warehouseId}")
+    public WarehouseResponse getWarehouse(@PathVariable Long warehouseId) { // URL의 {warehouseId} 값을 받음
+        return warehouseService.getWarehouse(warehouseId);
     }
 }
