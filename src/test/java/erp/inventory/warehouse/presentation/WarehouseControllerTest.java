@@ -63,6 +63,16 @@ class WarehouseControllerTest {
     }
 
     @Test
+    @DisplayName("숫자가 아닌 창고 ID로 조회하면 400과 에러 코드를 응답한다")
+    void getWarehouseInvalidId() throws Exception {
+        mockMvc.perform(get("/api/inventory/warehouses/{warehouseId}", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_TYPE_VALUE"))
+                .andExpect(jsonPath("$.error.message").value("요청 값의 형식이 올바르지 않습니다."));
+    }
+
+    @Test
     @DisplayName("존재하지 않는 창고를 조회하면 404와 에러 코드를 응답한다")
     void getWarehouseNotFound() throws Exception {
         // Long 최댓값: 실제로 존재할 리 없는 id
