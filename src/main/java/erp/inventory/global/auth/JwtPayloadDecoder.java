@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 public class JwtPayloadDecoder {
 
-    private static final String BEARER_PREFIX = "Bearer";
+    private static final String BEARER_PREFIX = "Bearer ";
 
     private final JsonMapper jsonMapper;  // 스프링이 등록해둔 JSON 변환기(Jackson 3)
 
