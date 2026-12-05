@@ -68,4 +68,17 @@ class JwtPayloadDecoderTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.UNAUTHORIZED);
     }
+
+    @Test
+    @DisplayName("사번(sub)이 빈 문자열이거나 공백이면 UNAUTHORIZED")
+    void blankEmployeeId() {
+        // 빈 문자열
+        assertThatThrownBy(() -> decoder.decode(bearer("{\"sub\":\"\",\"role\":\"HQ_MANAGER\"}")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.UNAUTHORIZED);
+        // 공백만 있는 문자열
+        assertThatThrownBy(() -> decoder.decode(bearer("{\"sub\":\"\",\"role\":\"HQ_MANAGER\"}")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.UNAUTHORIZED);
+    }
 }

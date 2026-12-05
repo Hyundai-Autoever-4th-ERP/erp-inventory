@@ -39,8 +39,8 @@ public class JwtPayloadDecoder {
             byte[] payload = Base64.getUrlDecoder().decode(parts[1]);
             AuthUser authUser = jsonMapper.readValue(payload, AuthUser.class);
 
-            // 4. 꼭 필요한 값이 비어 있으면 거부
-            if (authUser.employeeId() == null || authUser.role() == null) {
+            // 4. 꼭 필요한 값이 비어 있으면 거부 (사번은 빈 문자열, 공백도 거부)
+            if (authUser.employeeId() == null || authUser.employeeId().isBlank() || authUser.role() == null) {
                 throw new BusinessException(ErrorCode.UNAUTHORIZED);
             }
             return authUser;
