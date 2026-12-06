@@ -2,9 +2,11 @@ package erp.inventory.warehouse.presentation;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import erp.inventory.global.auth.Role;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,14 +14,22 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 /*
  * 창고 API를 HTTP 요청/응답 수준에서 검증한다.
  */
 @SpringBootTest
+@Transactional  // 각 테스트가 끝나면 롤백 -> 등록 테스트가 실제 DB에 창고를 남기지 않는다.
 class WarehouseControllerTest {
 
     @Autowired
@@ -81,5 +91,100 @@ class WarehouseControllerTest {
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("WAREHOUSE_NOT_FOUND"))
                 .andExpect(jsonPath("$.error.message").value("창고를 찾을 수 없습니다."));
+    }
+
+    // ===== W1. 창고 등록 =====
+
+    // 정상 지점 창고 등록 요청. 테스트마다 일부만 바꿔서 재사용한다.
+    private static final String BRANCH_REQUEST = """
+            {"code": "WH-BR-901", "name": "테스트 지점", "type": "BRANCH",
+             "address": "서울", "supplyWarehouseCode": "WH-HQ-001"}
+            """;
+
+    // 테스트용 토큰 생성 (서명은 검증하지 않으므로 아무 문자열)
+    private static String token(Role role) {
+        Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        String header = encoder.encodeToString("{\"alg\":\"HS384\"}".getBytes(StandardCharsets.UTF_8));
+        String payloadJson = """
+                {"sub": "TEST001", "name": "테스터", "role": "%s",
+                 "tenancyType": "HQ", "tenancyCode": "HQ"}
+                """.formatted(role.name());
+        String payload = encoder.encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
+        return "Bearer " + header + "." + payload + ".signature";
+    }
+
+    // 등록 요청 보내기. role이 null이면 토큰 없이 보낸다.
+    private ResultActions createWarehouse(Role role, String body) throws Exception {
+        var request = post("/api/inventory/warehouses")
+                .contentType(MediaType.APPLICATION_JSON)  // 본문이 JSON임을 알림
+                .content(body);
+        if (role != null) {
+            request.header(HttpHeaders.AUTHORIZATION, token(role));
+        }
+        return mockMvc.perform(request);
+    }
+
+    @Test
+    @DisplayName("HQ_MANAGER가 지점 창고를 등록하면 201과 활성 상태의 창고 정보를 응답한다")
+    void createWarehouse() throws Exception {
+        createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.id").exists())  // DB가 만든 id
+                .andExpect(jsonPath("$.data.code").value("WH-BR-901"))
+                .andExpect(jsonPath("$.data.supplyWarehouseCode").value("WH-HQ-001"))
+                .andExpect(jsonPath("$.data.active").value(true));  // 항상 활성으로 시작
+    }
+
+    @Test
+    @DisplayName("토큰 없이 등록하면 401")
+    void createWarehouseWithoutToken() throws Exception {
+        createWarehouse(null, BRANCH_REQUEST)
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName("HQ_MANAGER가 아니면 403")
+    void createWarehouseForbidden() throws Exception {
+        createWarehouse(Role.BRANCH_STAFF, BRANCH_REQUEST)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("이미 있는 코드로 등록하면 409")
+    void createWarehouseDuplicateCode() throws Exception {
+        createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST.replace("WH-BR-901", "WH-BR-001"))  // 시드 데이터에 있는 코드
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("DUPLICATE_WAREHOUSE_CODE"));
+    }
+
+    @Test
+    @DisplayName("이름이 공백이면 400")
+    void createWarehouseBlankName() throws Exception {
+        createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST.replace("테스트 지점", " "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
+    }
+
+    @Test
+    @DisplayName("지점 창고인데 공급 창고가 없으면 400")
+    void createBranchWithoutSupplyWarehouse() throws Exception {
+        String body = """
+                {"code": "WH-BR-901", "name": "테스트 지점",
+                 "type": "BRANCH", "address": "서울"}
+                """;
+        createWarehouse(Role.HQ_MANAGER, body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_SUPPLY_WAREHOUSE"));
+    }
+
+    @Test
+    @DisplayName("공급 창고가 본사가 아니면 400")
+    void createBranchWithBranchSupplyWarehouse() throws Exception {
+        createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST.replace("WH-HQ-001", "WH-BR-001"))  // 지점을 공급 창고로 지정
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_SUPPLY_WAREHOUSE"));
     }
 }
