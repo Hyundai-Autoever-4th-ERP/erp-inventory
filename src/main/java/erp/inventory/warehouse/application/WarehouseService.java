@@ -2,12 +2,14 @@ package erp.inventory.warehouse.application;
 
 import erp.inventory.global.exception.BusinessException;
 import erp.inventory.global.exception.ErrorCode;
+import erp.inventory.warehouse.application.dto.WarehouseCreateRequest;
 import erp.inventory.warehouse.application.dto.WarehouseResponse;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
 
 import java.util.List;
 
+import erp.inventory.warehouse.domain.WarehouseType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,5 +36,45 @@ public class WarehouseService {
         Warehouse warehouse = warehouseRepository.findById(warehouseId)  // Optional<Warehouse> 반환
                 .orElseThrow(() -> new BusinessException(ErrorCode.WAREHOUSE_NOT_FOUND));
         return WarehouseResponse.from(warehouse);
+    }
+
+    // W1. 창고 등록
+    @Transactional  // 클래스 기본값(readOnly = true)을 덮어써서 쓰기 가능한 트랜잭션으로
+    public WarehouseResponse createWarehouse(WarehouseCreateRequest request) {
+        // 1. 코드 중복 검사 -> 409
+        if (warehouseRepository.existsByCode(request.code())) {
+            throw new BusinessException(ErrorCode.DUPLICATE_WAREHOUSE_CODE);
+        }
+
+        // 2. 유형별 공급 창고 규칙 검사 -> 400
+        validateSupplyWarehouse(request.type(), request.supplyWarehouseCode());
+
+        // 3. 생성 -> 저장 -> 응답 DTO 변환
+        Warehouse warehouse = Warehouse.create(
+                request.code(), request.name(), request.type(),
+                request.address(), request.supplyWarehouseCode());
+        return WarehouseResponse.from(warehouseRepository.save(warehouse)); // save 후 id가 채워진다.
+    }
+
+    // 공급 창고 규칙
+    // - 본사(HQ): 공급 창고가 없어야 한다.
+    // - 지점(BRANCH): 공급 창고가 필수이며, 존재하는 "활성", "본사" 창고여야 한다.
+    private void validateSupplyWarehouse(WarehouseType type, String supplyWarehouseCode) {
+        if (type == WarehouseType.HQ) {
+            if (supplyWarehouseCode != null) {
+                throw new BusinessException(ErrorCode.INVALID_SUPPLY_WAREHOUSE);
+            }
+            return;   // 본사는 여기서 검사 끝
+        }
+
+        // 여기서부터는 지점(BRANCH)
+        if (supplyWarehouseCode == null) {
+            throw new BusinessException(ErrorCode.INVALID_SUPPLY_WAREHOUSE);
+        }
+        Warehouse supply = warehouseRepository.findByCode(supplyWarehouseCode)
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_SUPPLY_WAREHOUSE));  // 없는 코드
+        if (supply.getType() != WarehouseType.HQ || !supply.isActive()) {  // 지점이거나 비활성
+            throw new BusinessException(ErrorCode.INVALID_SUPPLY_WAREHOUSE);
+        }
     }
 }

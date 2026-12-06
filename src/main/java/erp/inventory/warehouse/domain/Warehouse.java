@@ -53,5 +53,19 @@ public class Warehouse {
     @Column(nullable = false)
     private boolean active;
 
-    // 값 변경은 @Setter 대신 의미 있는 메서드로 추가할 예정 (창고 수정 이슈에서)
+    // 새 창고 생성용 생성자. 외부에서는 create()로만 만든다.
+    private Warehouse(String code, String name, WarehouseType type, String address, String supplyWarehouseCode) {
+        this.code = code;
+        this.name = name;
+        this.type = type;
+        this.address = address;
+        this.supplyWarehouseCode = supplyWarehouseCode;
+        this.active = true;  // 새로 등록한 창고는 항상 활성 상태로 시작
+    }
+
+    // 정적 팩토리 메서드: "창고를 생성한다"는 의미가 이름에 드러난다.
+    // (id는 DB가 만들고, active는 규칙상 true라서 받지 않는다)
+    public static Warehouse create(String code, String name, WarehouseType type, String address, String supplyWarehouseCode) {
+        return new Warehouse(code, name, type, address, supplyWarehouseCode);
+    }
 }
