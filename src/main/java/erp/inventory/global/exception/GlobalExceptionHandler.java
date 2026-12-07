@@ -2,6 +2,8 @@ package erp.inventory.global.exception;
 
 import erp.inventory.global.response.ApiResponse;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -22,6 +24,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
         return toResponse(ErrorCode.INVALID_TYPE_VALUE);
+    }
+
+    // 요청 본문(JSON) 문제는 모두 400 INVALID_INPUT_VALUE로 처리
+    // - MethodArgumentNotValidException: @Valid 검증 실패 (예: name이 공백)
+    // - HttpMessageNotReadableException: JSON을 읽을 수 없음 (예: type에 "XX", JSON 문법 오류)
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
+    public ResponseEntity<ApiResponse<Void>> handleInvalidInput(Exception e) {
+        return toResponse(ErrorCode.INVALID_INPUT_VALUE);
     }
 
     // ErrorCode -> 상태 코드 + 래퍼 응답 (공통)

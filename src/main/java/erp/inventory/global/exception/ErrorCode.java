@@ -14,12 +14,15 @@ import org.springframework.http.HttpStatus;
 public enum ErrorCode {
 
     // 공통
+    INVALID_INPUT_VALUE(HttpStatus.BAD_REQUEST, "요청 값이 올바르지 않습니다."),
     INVALID_TYPE_VALUE(HttpStatus.BAD_REQUEST, "요청 값의 형식이 올바르지 않습니다."),
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "인증 정보가 없거나 올바르지 않습니다."),
     FORBIDDEN(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
 
     // 창고
-    WAREHOUSE_NOT_FOUND(HttpStatus.NOT_FOUND, "창고를 찾을 수 없습니다.");
+    WAREHOUSE_NOT_FOUND(HttpStatus.NOT_FOUND, "창고를 찾을 수 없습니다."),
+    DUPLICATE_WAREHOUSE_CODE(HttpStatus.CONFLICT, "이미 사용 중인 창고 코드입니다."),
+    INVALID_SUPPLY_WAREHOUSE(HttpStatus.BAD_REQUEST, "공급 창고 지정이 올바르지 않습니다.");
 
     private final HttpStatus status;  // 응답 상태 코드
     private final String message;     // 응답 메시지

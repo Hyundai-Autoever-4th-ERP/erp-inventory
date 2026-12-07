@@ -1,6 +1,8 @@
 package erp.inventory.warehouse.domain;
 
 import java.util.List;
+import java.util.Optional;
+
 import org.springframework.data.jpa.repository.JpaRepository;
 
 /*
@@ -12,4 +14,10 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
 
     // 메서드 이름으로 쿼리 생성: SELECT * FROM warehouses ORDER BY code ASC
     List<Warehouse> findAllByOrderByCodeAsc();
+
+    // SELECT 1 ... WHERE code = ? : 같은 코드가 있는지만 확인 (중복 검사용)
+    boolean existsByCode(String code);
+
+    // WHERE code = ? : 공급 창고를 코드로 찾기 (없을 수 있으니 Optional)
+    Optional<Warehouse> findByCode(String code);
 }

@@ -1,7 +1,11 @@
 package erp.inventory.warehouse.presentation;
 
+import erp.inventory.global.auth.AuthUser;
+import erp.inventory.global.auth.LoginUser;
+import erp.inventory.global.auth.Role;
 import erp.inventory.global.response.ApiResponse;
 import erp.inventory.warehouse.application.WarehouseService;
+import erp.inventory.warehouse.application.dto.WarehouseCreateRequest;
 import erp.inventory.warehouse.application.dto.WarehouseResponse;
 import java.util.List;
 
@@ -10,11 +14,10 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
 
 /*
  * 창고 API 컨트롤러.
@@ -25,6 +28,32 @@ import org.springframework.web.bind.annotation.RestController;
 public class WarehouseController {
 
     private final WarehouseService warehouseService;
+
+    // W1. 창고 등록: POST /api/inventory/warehouses (HQ_MANAGER 전용)
+    @Operation(summary = "창고 등록", description = "HQ_MANAGER만 호출할 수 있다.")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "등록 성공"),
+            // content = @Content : 에러 응답에 성공 스키마(창고 정보)가 잘못 표시되지 않도록 비워둔다.
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",
+                    description = "요청 값 오류(INVALID_INPUT_VALUE) 또는 공급 창고 규칙 위반(INVALID_SUPPLY_WAREHOUSE)",
+                    content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401",
+                    description = "토큰 없음/형식 오류(UNAUTHORIZED)",
+                    content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403",
+                    description = "HQ_MANAGER가 아님(FORBIDDEN)",
+                    content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409",
+                    description = "이미 사용 중인 창고 코드(DUPLICATE_WAREHOUSE_CODE)",
+                    content = @Content)
+    })
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)  // 성공 시 200이 아니라 201 Created
+    public ApiResponse<WarehouseResponse> createWarehouse(
+            @LoginUser(roles = Role.HQ_MANAGER) AuthUser loginUser,  // 권한 검사용 (HQ_MANAGER가 아니면 403)
+            @Valid @RequestBody WarehouseCreateRequest request) {    // JSON 본문 -> DTO 변환 + 검증
+        return ApiResponse.success(warehouseService.createWarehouse(request));
+    }
 
     // W2. 창고 목록 조회: GET /api/inventory/warehouses
     @GetMapping
