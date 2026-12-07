@@ -1,6 +1,7 @@
 package erp.inventory.warehouse.presentation;
 
 import static org.hamcrest.Matchers.hasItem;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -16,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -35,7 +37,8 @@ class WarehouseControllerTest {
     @Autowired
     private WebApplicationContext context;
 
-    @Autowired
+    // 진짜 레포지토리를 감싼 "스파이": 평소엔 실제처럼 동작하고, 지정한 메서드만 결과를 바꿀 수 있다.
+    @MockitoSpyBean
     private WarehouseRepository warehouseRepository;
 
     private MockMvc mockMvc;
@@ -186,5 +189,17 @@ class WarehouseControllerTest {
         createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST.replace("WH-HQ-001", "WH-BR-001"))  // 지점을 공급 창고로 지정
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("INVALID_SUPPLY_WAREHOUSE"));
+    }
+
+    @Test
+    @DisplayName("중복 검사를 통과했더라도 저장 시 코드가 중복되면 409")
+    void createWarehouseDuplicateCodeOnSave() throws Exception {
+        // 동시 요청 상황 재현: 중복 검사(existsByCode)는 "없음"이라고 거짓으로 답하게 만든다.
+        // -> 실제 저장 단계에서 DB 유니크 제약에 걸린다. (WH-BR-001은 시드 데이터에 이미 있음)
+        doReturn(false).when(warehouseRepository).existsByCode("WH-BR-001");
+
+        createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST.replace("WH-BR-901", "WH-BR-001"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("DUPLICATE_WAREHOUSE_CODE"));
     }
 }

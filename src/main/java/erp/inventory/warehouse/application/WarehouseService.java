@@ -11,6 +11,7 @@ import java.util.List;
 
 import erp.inventory.warehouse.domain.WarehouseType;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,7 +54,14 @@ public class WarehouseService {
         Warehouse warehouse = Warehouse.create(
                 request.code(), request.name(), request.type(),
                 request.address(), request.supplyWarehouseCode());
-        return WarehouseResponse.from(warehouseRepository.save(warehouse)); // save 후 id가 채워진다.
+        try {
+            // saveAndFlush: INSERT를 "지금 바로" 실행 -> 유니크 위반이 이 try 안에서 발생하도록 보장
+            return WarehouseResponse.from(warehouseRepository.saveAndFlush(warehouse));
+        } catch (DataIntegrityViolationException e) {
+            // 동시에 같은 코드로 요청이 들어와 1번 중복 검사를 둘 다 통과한 경우,
+            // DB의 UNIQUE 제약이 나중 요청을 막는다 -> 500 대신 409로 응답
+            throw new BusinessException(ErrorCode.DUPLICATE_WAREHOUSE_CODE);
+        }
     }
 
     // 공급 창고 규칙
