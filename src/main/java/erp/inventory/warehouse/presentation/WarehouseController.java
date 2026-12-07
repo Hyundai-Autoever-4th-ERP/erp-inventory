@@ -9,6 +9,7 @@ import erp.inventory.warehouse.application.dto.WarehouseCreateRequest;
 import erp.inventory.warehouse.application.dto.WarehouseResponse;
 import java.util.List;
 
+import erp.inventory.warehouse.application.dto.WarehouseUpdateRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
@@ -93,5 +94,23 @@ public class WarehouseController {
     @GetMapping("/{warehouseId}")
     public ApiResponse<WarehouseResponse> getWarehouse(@PathVariable Long warehouseId) { // URL의 {warehouseId} 값을 받음
         return ApiResponse.success(warehouseService.getWarehouse(warehouseId));
+    }
+
+    // W4. 창고 수정, 비활성화: PATCH /api/inventory/warehouses/{warehouseId} (HQ_MANAGER 전용)
+    @Operation(summary = "창고 수정, 비활성화", description = "HQ_MANAGER만 호출할 수 있다. 보낸 필드만 변경한다.")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "수정 성공"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "요청 값 오류(INVALID_INPUT_VALUE, INVALID_TYPE_VALUE) 또는 공급 창고 규칙 위반(INVALID_SUPPLY_WAREHOUSE)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "토큰 없음/형식 오류(UNAUTHORIZED)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "HQ_MANAGER가 아님(FORBIDDEN)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "존재하지 않는 창고(WAREHOUSE_NOT_FOUND)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "활성 지점에 공급 중인 창고 비활성화(WAREHOUSE_IN_USE)", content = @Content)
+    })
+    @PatchMapping("/{warehouseId}")  // 성공 시 기본값 200 OK (새로 만든 게 아니므로 201 아님)
+    public ApiResponse<WarehouseResponse> updateWarehouse(
+            @LoginUser(roles = Role.HQ_MANAGER) AuthUser loginUser,   // 1. 권한 검사 (가장 먼저)
+            @PathVariable Long warehouseId,                           // 2. URL의 창고 ID (숫자가 아니면 400)
+            @Valid @RequestBody WarehouseUpdateRequest request) {     // 3. 본문 변환 + 검증
+        return ApiResponse.success(warehouseService.updateWarehouse(warehouseId, request));
     }
 }

@@ -4,6 +4,7 @@ import erp.inventory.global.exception.BusinessException;
 import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.warehouse.application.dto.WarehouseCreateRequest;
 import erp.inventory.warehouse.application.dto.WarehouseResponse;
+import erp.inventory.warehouse.application.dto.WarehouseUpdateRequest;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
 
@@ -62,6 +63,42 @@ public class WarehouseService {
             // DB의 UNIQUE 제약이 나중 요청을 막는다 -> 500 대신 409로 응답
             throw new BusinessException(ErrorCode.DUPLICATE_WAREHOUSE_CODE);
         }
+    }
+
+    // W4. 창고 수정, 비활성화 (PATCH: 보낸 값만 변경)
+    @Transactional  // 쓰기 트랜잭션 + 변경 감지로 UPDATE (save 호출 없음)
+    public WarehouseResponse updateWarehouse(Long warehouseId, WarehouseUpdateRequest request) {
+        // 1. 대상 조회 -> 없으면 404 (W3와 같은 방식)
+        Warehouse warehouse = warehouseRepository.findById(warehouseId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.WAREHOUSE_NOT_FOUND));
+
+        // 2. 이름, 주소 변경 (null이면 엔티티가 알아서 건너뜀)
+        warehouse.changeInfo(request.name(), request.address());
+
+        // 3. 공급 창고 변경: 보냈을 때만 W1과 같은 규칙으로 검사 후 변경
+        //    (본사 창고에 공급 창고를 지정하면 validateSupplyWarehouse가 400)
+        if (request.supplyWarehouseCode() != null) {
+            validateSupplyWarehouse(warehouse.getType(), request.supplyWarehouseCode());
+            warehouse.changeSupplyWarehouse(request.supplyWarehouseCode());
+        }
+
+        // 4. 활성 상태 변경
+        //    Boolean.TRUE.equals(...): active가 null이어도 NPE 없이 false를 돌려준다.
+        if (Boolean.TRUE.equals(request.active())) {
+            // 재활성화: 지점이면 공급 창고가 지금도 활성 본사인지 다시 확인 (본사는 통과)
+            validateSupplyWarehouse(warehouse.getType(), warehouse.getSupplyWarehouseCode());
+            warehouse.activate();
+        } else if (Boolean.FALSE.equals(request.active())) {
+            // 비활성화: 이 창고에서 물건을 받는 활성 지점이 있으면 거부 -> 409
+            if (warehouseRepository.existsBySupplyWarehouseCodeAndActiveTrue(warehouse.getCode())) {
+                throw new BusinessException(ErrorCode.WAREHOUSE_IN_USE);
+            }
+            warehouse.deactivate();
+        }
+        // active가 null이면 아무것도 안 함
+
+        // 5. 변경된 엔티티를 그대로 응답 (DB 반영은 트랜잭션 커밋 때 변경 감지로)
+        return WarehouseResponse.from(warehouse);
     }
 
     // 공급 창고 규칙
