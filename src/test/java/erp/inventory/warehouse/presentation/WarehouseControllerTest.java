@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -201,5 +202,117 @@ class WarehouseControllerTest {
         createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST.replace("WH-BR-901", "WH-BR-001"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code").value("DUPLICATE_WAREHOUSE_CODE"));
+    }
+
+    // ===== W4. 창고 수정, 비활성화 =====
+
+    // 창고 id는 환경마다 다르므로 코드로 찾는다.
+    private Long idOf(String code) {
+        return warehouseRepository.findByCode(code).orElseThrow().getId();
+    }
+
+    // 수정 요청 보내기. role이 null이면 토큰 없이 보낸다.
+    private ResultActions updateWarehouse(Role role, Object warehouseId, String body) throws Exception {
+        var request = patch("/api/inventory/warehouses/{warehouseId}", warehouseId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
+        if (role != null) {
+            request.header(HttpHeaders.AUTHORIZATION, token(role));
+        }
+        return mockMvc.perform(request);
+    }
+
+    @Test
+    @DisplayName("이름만 보내면 이름만 바뀌고 나머지는 그대로다")
+    void updateWarehouseName() throws Exception {
+        updateWarehouse(Role.HQ_MANAGER, idOf("WH-BR-001"), """
+                {"name": "바뀐 이름"}
+                """)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("바뀐 이름"))
+                .andExpect(jsonPath("$.data.code").value("WH-BR-001"))                 // 코드는 그대로
+                .andExpect(jsonPath("$.data.supplyWarehouseCode").value("WH-HQ-001"))  // 공급 창고 그대로
+                .andExpect(jsonPath("$.data.active").value(true));                     // 활성 상태 그대로
+    }
+
+    @Test
+    @DisplayName("지점 창고를 비활성화하면 200과 active=false")
+    void deactivateBranchWarehouse() throws Exception {
+        updateWarehouse(Role.HQ_MANAGER, idOf("WH-BR-001"), """
+                {"active": false}
+                """)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.active").value(false));
+    }
+
+    @Test
+    @DisplayName("비활성 지점 창고를 다시 활성화하면 200과 active=true")
+    void reactivateBranchWarehouse() throws Exception {
+        // WH-BR-016은 시드 데이터에서 비활성 상태
+        updateWarehouse(Role.HQ_MANAGER, idOf("WH-BR-016"), """
+                {"active": true}
+                """)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.active").value(true));
+    }
+
+    @Test
+    @DisplayName("활성 지점에 공급 중인 본사 창고를 비활성화하면 409")
+    void deactivateHqWarehouseInUse() throws Exception {
+        updateWarehouse(Role.HQ_MANAGER, idOf("WH-HQ-001"), """
+                {"active": false}
+                """)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("WAREHOUSE_IN_USE"));
+    }
+
+    @Test
+    @DisplayName("공급 창고를 다른 본사 창고로 바꾸면 200")
+    void changeSupplyWarehouse() throws Exception {
+        updateWarehouse(Role.HQ_MANAGER, idOf("WH-BR-001"), """
+                {"supplyWarehouseCode": "WH-HQ-002"}
+                """)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.supplyWarehouseCode").value("WH-HQ-002"));
+    }
+
+    @Test
+    @DisplayName("공급 창고를 지점 창고로 바꾸면 400")
+    void changeSupplyWarehouseToBranch() throws Exception {
+        updateWarehouse(Role.HQ_MANAGER, idOf("WH-BR-001"), """
+                {"supplyWarehouseCode": "WH-BR-002"}
+                """)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_SUPPLY_WAREHOUSE"));
+    }
+
+    @Test
+    @DisplayName("이름을 공백으로 보내면 400")
+    void updateWarehouseBlankName() throws Exception {
+        updateWarehouse(Role.HQ_MANAGER, idOf("WH-BR-001"), """
+                {"name": "  "}
+                """)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 창고를 수정하면 404")
+    void updateWarehouseNotFound() throws Exception {
+        updateWarehouse(Role.HQ_MANAGER, Long.MAX_VALUE, """
+                {"name": "바뀐 이름"}
+                """)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("WAREHOUSE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("HQ_MANAGER가 아니면 수정할 수 없다(403)")
+    void updateWarehouseForbidden() throws Exception {
+        updateWarehouse(Role.HQ_STAFF, idOf("WH-BR-001"), """
+                {"name": "바뀐 이름"}
+                """)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 }
