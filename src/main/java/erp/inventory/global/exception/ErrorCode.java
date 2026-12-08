@@ -22,7 +22,8 @@ public enum ErrorCode {
     // 창고
     WAREHOUSE_NOT_FOUND(HttpStatus.NOT_FOUND, "창고를 찾을 수 없습니다."),
     DUPLICATE_WAREHOUSE_CODE(HttpStatus.CONFLICT, "이미 사용 중인 창고 코드입니다."),
-    INVALID_SUPPLY_WAREHOUSE(HttpStatus.BAD_REQUEST, "공급 창고 지정이 올바르지 않습니다.");
+    INVALID_SUPPLY_WAREHOUSE(HttpStatus.BAD_REQUEST, "공급 창고 지정이 올바르지 않습니다."),
+    WAREHOUSE_IN_USE(HttpStatus.CONFLICT, "활성 지점 창고에 공급 중인 창고는 비활성화할 수 없습니다.");
 
     private final HttpStatus status;  // 응답 상태 코드
     private final String message;     // 응답 메시지

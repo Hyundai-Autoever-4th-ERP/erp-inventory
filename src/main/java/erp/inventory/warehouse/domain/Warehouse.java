@@ -68,4 +68,29 @@ public class Warehouse {
     public static Warehouse create(String code, String name, WarehouseType type, String address, String supplyWarehouseCode) {
         return new Warehouse(code, name, type, address, supplyWarehouseCode);
     }
+
+    // 이름, 주소 변경. null이면 변경하지 않는다. (PATCH: 보낸 값만 바꾼다)
+    public void changeInfo(String name, String address) {
+        if (name != null) {
+            this.name = name;
+        }
+        if (address != null) {
+            this.address = address;
+        }
+    }
+
+    // 공급 창고 변경. 규칙(활성 본사 창고인지) 검사는 DB 조회가 필요하므로 서비스에서 한다.
+    public void changeSupplyWarehouse(String supplyWarehouseCode) {
+        this.supplyWarehouseCode = supplyWarehouseCode;
+    }
+
+    // 재활성화
+    public void activate() {
+        this.active = true;
+    }
+
+    // 비활성화 (삭제 대신 사용 -> 이력 보존)
+    public void deactivate() {
+        this.active = false;
+    }
 }
