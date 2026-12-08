@@ -68,8 +68,10 @@ public class WarehouseService {
     // W4. 창고 수정, 비활성화 (PATCH: 보낸 값만 변경)
     @Transactional  // 쓰기 트랜잭션 + 변경 감지로 UPDATE (save 호출 없음)
     public WarehouseResponse updateWarehouse(Long warehouseId, WarehouseUpdateRequest request) {
-        // 1. 대상 조회 -> 없으면 404 (W3와 같은 방식)
-        Warehouse warehouse = warehouseRepository.findById(warehouseId)
+        // 1. 대상 조회 + 비관적 락 -> 없으면 404
+        //    같은 창고를 수정하는 다른 요청은 이 트랜잭션이 끝날 때까지 기다린다.
+        //    (동시 수정 시 갱신 손실 방지, 본사 비활성화 검사 도중 지점 재활성화가 끼어드는 것 방지)
+        Warehouse warehouse = warehouseRepository.findByIdForUpdate(warehouseId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.WAREHOUSE_NOT_FOUND));
 
         // 2. 이름, 주소 변경 (null이면 엔티티가 알아서 건너뜀)
@@ -116,7 +118,8 @@ public class WarehouseService {
         if (supplyWarehouseCode == null) {
             throw new BusinessException(ErrorCode.INVALID_SUPPLY_WAREHOUSE);
         }
-        Warehouse supply = warehouseRepository.findByCode(supplyWarehouseCode)
+        // 공급 본사 행에 락: 그 본사를 비활성화하는 요청과 동시에 진행되지 않게 한다.
+        Warehouse supply = warehouseRepository.findByCodeForUpdate(supplyWarehouseCode)
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_SUPPLY_WAREHOUSE));  // 없는 코드
         if (supply.getType() != WarehouseType.HQ || !supply.isActive()) {  // 지점이거나 비활성
             throw new BusinessException(ErrorCode.INVALID_SUPPLY_WAREHOUSE);
