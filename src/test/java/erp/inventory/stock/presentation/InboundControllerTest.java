@@ -18,6 +18,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.util.UUID;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -27,10 +29,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 입고 반영 API(I1)를 HTTP 요청/응답 수준에서 검증한다.
  * @Transactional: 테스트가 끝나면 롤백 -> 입고 결과가 DB에 남지 않는다.
  */
-@SpringBootTest
+@SpringBootTest(properties = "inventory.internal.procurement-token=" + InboundControllerTest.TOKEN)  // 테스트용 비밀 값
 @Transactional
 class InboundControllerTest {
 
+    static final String TOKEN = "test-procurement-token";
     private static final String URL = "/internal/inventory/inbounds";
 
     @Autowired
@@ -55,22 +58,24 @@ class InboundControllerTest {
     @Test
     @DisplayName("입고하면 201과 함께 현재고가 늘고, 처음 들어오는 부품은 재고 행이 새로 생긴다")
     void receive() throws Exception {
+        // 실행마다 고유한 SKU -> 로컬 DB에 남은 데이터와 겹치지 않는다 ("NEW-"로 시작해 OIL-보다 앞에 정렬)
+        String newSku = "NEW-PART-" + UUID.randomUUID();
         int before = currentStock("WH-HQ-001", "OIL-FLT-001");
 
         receive("""
                 {"referenceNo": "GR-TEST-001", "warehouseCode": "WH-HQ-001", "performedBy": "HQ001",
-                 "items": [{"sku": "OIL-FLT-001", "quantity": 5}, {"sku": "NEW-PART-001", "quantity": 3}]}
-                """)
+                 "items": [{"sku": "OIL-FLT-001", "quantity": 5}, {"sku": "%s", "quantity": 3}]}
+                """.formatted(newSku))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.referenceNo").value("GR-TEST-001"))
                 .andExpect(jsonPath("$.data.warehouseCode").value("WH-HQ-001"))
-                .andExpect(jsonPath("$.data.items[0].sku").value("NEW-PART-001"))  // 응답은 sku 순
+                .andExpect(jsonPath("$.data.items[0].sku").value(newSku))  // 응답은 sku 순
                 .andExpect(jsonPath("$.data.items[0].quantity").value(3))
                 .andExpect(jsonPath("$.data.items[1].sku").value("OIL-FLT-001"));
 
         assertThat(currentStock("WH-HQ-001", "OIL-FLT-001")).isEqualTo(before + 5);
-        assertThat(currentStock("WH-HQ-001", "NEW-PART-001")).isEqualTo(3);
+        assertThat(currentStock("WH-HQ-001", newSku)).isEqualTo(3);
         assertThat(inboundMovementCount("GR-TEST-001")).isEqualTo(2);
     }
 
@@ -130,12 +135,16 @@ class InboundControllerTest {
         inactiveHq.deactivate();
         warehouseRepository.save(inactiveHq);
 
-        for (String warehouseCode : new String[]{"WH-XX-999", "WH-BR-001", "WH-HQ-903"}) {
-            receive(body("GR-TEST-004", warehouseCode, "OIL-FLT-001", 1))
+        // 요청마다 다른 입고 번호를 쓴다.
+        // 실제로는 요청마다 트랜잭션이 따로라 400이면 입고 번호 선점도 롤백되지만,
+        // 이 테스트는 세 요청이 테스트 트랜잭션 하나를 같이 쓰므로 같은 번호면 두 번째부터 "이미 처리됨"이 된다.
+        String[] warehouseCodes = {"WH-XX-999", "WH-BR-001", "WH-HQ-903"};
+        for (int i = 0; i < warehouseCodes.length; i++) {
+            receive(body("GR-TEST-004-" + i, warehouseCodes[i], "OIL-FLT-001", 1))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error.code").value("INVALID_INBOUND_WAREHOUSE"));
+            assertThat(inboundMovementCount("GR-TEST-004-" + i)).isZero();
         }
-        assertThat(inboundMovementCount("GR-TEST-004")).isZero();
     }
 
 
