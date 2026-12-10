@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS stock_movements (
     CONSTRAINT fk_stock_movements_stock FOREIGN KEY (warehouse_code, sku) REFERENCES stocks (warehouse_code, sku)
 );
 
+-- ===== 입고 처리 기록 =====
+-- 입고 번호(referenceNo)당 한 행. "한 입고 번호는 한 번만 처리한다"를 DB가 보장한다.
+-- 같은 번호의 요청이 동시에 INSERT하면, 뒤 요청은 앞 요청의 트랜잭션이 끝날 때까지 기다린다.
+--   앞 요청 커밋 -> 뒤 요청은 충돌(이미 처리됨) / 앞 요청 롤백 -> 뒤 요청이 이어서 처리
+CREATE TABLE IF NOT EXISTS inbound_receipts (
+    reference_no TEXT PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL
+);
+
 -- 같은 입고 처리 번호로 같은 부품이 두 번 입고되지 않게 하는 마지막 방어선 (INBOUND만 해당)
 CREATE UNIQUE INDEX IF NOT EXISTS uk_stock_movements_inbound_reference_sku
     ON stock_movements (reference_no, sku)
