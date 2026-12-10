@@ -1,0 +1,68 @@
+package erp.inventory.stock.domain;
+
+
+import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+import java.time.Instant;
+
+/*
+ * 재고 이동 이력. "언제, 누가, 어느 창고의 어떤 부품을, 무슨 이유로, 얼마나" 바꿨는지 기록한다.
+ * append-only: 한 번 저장하면 수정,삭제하지 않는다. 그래서 변경 메서드(setter 등)가 없다.
+ */
+@Entity
+@Table(name = "stock_movements")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class StockMovement {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private String sku;
+
+    @Column(name = "warehouse_code", nullable = false)
+    private String warehouseCode;
+
+    // 변화량: 입고는 +, 출고는 -
+    @Column(name = "quantity_change", nullable = false)
+    private int quantityChange;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "movement_type", nullable = false)
+    private MovementType movementType;
+
+    // 출처 번호 (입고는 입고 처리 번호). 중복 요청 판별에도 쓴다.
+    @Column(name = "reference_no", nullable = false)
+    private String referenceNo;
+
+    // 처리한 직원 사번
+    @Column(name = "performed_by", nullable = false)
+    private String performedBy;
+
+    // 기록 시각. Instant = 시간대와 무관한 UTC 시점 (DB: TIMESTAMPTZ)
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
+
+    private StockMovement(String warehouseCode, String sku, int quantityChange,
+                          MovementType movementType, String referenceNo, String performedBy) {
+        this.warehouseCode = warehouseCode;
+        this.sku = sku;
+        this.quantityChange = quantityChange;
+        this.movementType = movementType;
+        this.referenceNo = referenceNo;
+        this.performedBy = performedBy;
+        this.createdAt = Instant.now();
+    }
+
+    // 입고 이력 생성. 입고는 항상 +수량이다.
+    public static StockMovement inbound(String warehouseCode, String sku, int quantity,
+                                        String referenceNo, String performedBy) {
+        return new StockMovement(warehouseCode, sku, quantity,
+                MovementType.INBOUND, referenceNo, performedBy);
+    }
+}
