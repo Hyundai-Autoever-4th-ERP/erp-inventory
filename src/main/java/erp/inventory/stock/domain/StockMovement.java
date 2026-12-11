@@ -65,4 +65,11 @@ public class StockMovement {
         return new StockMovement(warehouseCode, sku, quantity,
                 MovementType.INBOUND, referenceNo, performedBy);
     }
+
+    // 출고 이력: 변화량은 음수(-quantity)로 기록한다. (이력의 합계 = 현재고)
+    public static StockMovement outbound(String warehouseCode, String sku, int quantity,
+                                         String referenceNo, String performedBy) {
+        return new StockMovement(warehouseCode, sku, -quantity,
+                MovementType.OUTBOUND, referenceNo, performedBy);
+    }
 }

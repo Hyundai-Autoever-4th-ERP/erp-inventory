@@ -57,4 +57,17 @@ public class Stock {
         }
         this.currentStock += quantity;
     }
+
+    // 출고: 현재고 감소.
+    // 가용 재고(현재고 - 예약) 확인은 서비스가 먼저 하고(409 응답), 엔티티는 잘못된 상태가 되지 않게 한 번 더 막는다.
+    // 예약된 수량은 다른 주문이 가져가기로 한 것이므로 출고할 수 었다.
+    public void decrease(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("출고 수량은 1 이상이어야 합니다: " + quantity);
+        }
+        if (quantity > getAvailableStock()) {
+            throw new IllegalStateException("가용 재고보다 많이 출고 할 수 없습니다: " + quantity);
+        }
+        this.currentStock -= quantity;
+    }
 }

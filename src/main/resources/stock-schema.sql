@@ -38,10 +38,22 @@ CREATE TABLE IF NOT EXISTS inbound_receipts (
     created_at TIMESTAMPTZ NOT NULL
 );
 
+-- ===== 출고 처리 기록 =====
+-- 출고 번호(referenceNo, 예: 판매 주문 번호)당 한 행. inbound_receipts와 같은 원리로 한 번만 출고한다.
+CREATE TABLE IF NOT EXISTS outbound_receipts (
+    reference_no TEXT PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL
+);
+
 -- 같은 입고 처리 번호로 같은 부품이 두 번 입고되지 않게 하는 마지막 방어선 (INBOUND만 해당)
 CREATE UNIQUE INDEX IF NOT EXISTS uk_stock_movements_inbound_reference_sku
     ON stock_movements (reference_no, sku)
     WHERE movement_type = 'INBOUND';
+
+-- 같은 출고 번호로 같은 부품이 두 번 출고되지 않게 하는 마지막 방어선 (OUTBOUND만 해당)
+CREATE UNIQUE INDEX IF NOT EXISTS uk_stock_movements_outbound_reference_sku
+    ON stock_movements (reference_no, sku)
+    WHERE movement_type = 'OUTBOUND';
 
 -- "임의 부품의 N개월 이력 즉시 조회"(KPI)용 인덱스: WHERE sku = ? AND created_at >= ?
 CREATE INDEX IF NOT EXISTS idx_stock_movements_sku_created_at
