@@ -26,7 +26,10 @@ public enum ErrorCode {
     WAREHOUSE_IN_USE(HttpStatus.CONFLICT, "활성 지점 창고에 공급 중인 창고는 비활성화할 수 없습니다."),
 
     // 재고
-    INVALID_INBOUND_WAREHOUSE(HttpStatus.BAD_REQUEST, "입고 창고는 활성 상태의 본사 창고여야 합니다.");
+    INVALID_INBOUND_WAREHOUSE(HttpStatus.BAD_REQUEST, "입고 창고는 활성 상태의 본사 창고여야 합니다."),
+    INVALID_OUTBOUND_WAREHOUSE(HttpStatus.BAD_REQUEST, "출고 창고는 활성 상태의 본사 창고여야 합니다."),
+    INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "가용 재고가 부족합니다."),
+    REFERENCE_NO_CONFLICT(HttpStatus.CONFLICT, "이미 다른 내용으로 처리된 번호입니다.");
 
     private final HttpStatus status;  // 응답 상태 코드
     private final String message;     // 응답 메시지
