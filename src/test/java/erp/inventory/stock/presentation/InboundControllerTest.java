@@ -86,7 +86,7 @@ class InboundControllerTest {
         receive(body("GR-TEST-002", "WH-HQ-001", "OIL-FLT-001", 5))
                 .andExpect(status().isCreated());
 
-        // 수량을 바꿔서 다시 보내도 처음 반영된 결과(5)가 돌아온다
+        // 같은 수량으로 재요청하면 처음 반영된 결과(5)가 돌아온다
         receive(body("GR-TEST-002", "WH-HQ-001", "OIL-FLT-001", 5))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].quantity").value(5));

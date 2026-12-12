@@ -36,14 +36,19 @@ public class InboundController {
     @Operation(summary = "입고 반영 (내부: Procurement)",
                description = """
                        구매주문 입고를 재고에 반영한다. 부품별 현재고 증가 + INBOUND 이력 기록 (전부 반영 또는 전부 실패).
-                       같은 referenceNo로 다시 요청하면 재고를 바꾸지 않고 처음 결과를 200으로 돌려준다 (재시도 안전). 
-                    """)
+                       이미 처리한 referenceNo로 다시 요청하면 재고를 바꾸지 않는다.
+                       - 창고와 품목별 수량이 모두 같으면: 200과 처음 결과 (타임아웃 재시도 안전)
+                       - 창고, 품목, 수량 중 하나라도 다르면: 409 REFERENCE_NO_CONFLICT (내용을 바꿔 입고하려면 새 referenceNo 사용)
+                       """)
     @SecurityRequirements  // 비워 두면 전역 bearerAuth(자물쇠) 적용에서 제외 -> 토큰 없이 호출하는 API임을 표시
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "입고 반영 성공"),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "이미 처리된 referenceNo (재고 변경 없음, 처음 결과 반환)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "이미 처리된 referenceNo이고 창고, 품목별 수량이 모두 같음 "
+                    + "(재고 변경 없음, 처음 결과 반환)"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "요청 값 오류, 같은 sku 중복(INVALID_INPUT_VALUE) 또는 "
-                    + "입고 창고가 활성 본사 창고가 아님(INVALID_INBOUND_WAREHOUSE)", content = @Content)
+                    + "입고 창고가 활성 본사 창고가 아님(INVALID_INBOUND_WAREHOUSE)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "이미 처리된 referenceNo인데 창고, 품목, 수량 중 하나라도 다름"
+                    + "(REFERENCE_NO_CONFLICT). 재고 변경 없음", content = @Content)
     })
     @PostMapping("/inbounds")
     public ResponseEntity<ApiResponse<InboundResponse>> receive(@Valid @RequestBody InboundRequest request) {

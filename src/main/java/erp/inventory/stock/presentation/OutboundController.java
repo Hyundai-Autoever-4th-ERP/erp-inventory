@@ -35,15 +35,19 @@ public class OutboundController {
                description = """
                        예약 없이 바로 출고한다. 부품별 현재고 감소 + OUTBOUND 이력 기록 (전부 출고 또는 전부 실패).
                        가용 재고(현재고 - 예약)를 넘게 출고할 수 없다.
-                       같은 referenceNo로 다시 요청하면 재고를 바꾸지 않고 처음 결과를 200으로 돌려준다 (재시도 안전).
+                       이미 처리한 referenceNo로 다시 요청하면 재고를 바꾸지 않는다.
+                       - 창고와 품목별 수량이 모두 같으면: 200과 처음 결과 (타임아웃 재시도 안전)
+                       - 창고, 품목, 수량 중 하나라도 다르면: 409 REFERENCE_NO_CONFLICT (내용을 바꿔 출고하려면 새 referenceNo 사용)
                        """)
     @SecurityRequirements   // 전역 bearerAuth(자물쇠) 적용에서 제외 -> 사용자 토큰 없이 호출하는 API임을 표시
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "출고 성공"),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "이미 처리된 referenceNo (재고 변경 없음, 처음 결과 반환)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "이미 처리된 referenceNo이고 창고, 품목별 수량이 모두 같음 "
+                    + "(재고 변경 없음, 처음 결과 반환)"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "요청 값 오류, 같은 sku 중복(INVALID_INPUT_VALUE) 또는 "
-                                                                    + "출고 창고가 활성 본사 창고가 아님(INVALID_OUTBOUND_WAREHOUSE)", content = @Content),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "가용 재고 부족(INSUFFICIENT_STOCK). 아무것도 출고되지 않음", content = @Content)
+                    + "출고 창고가 활성 본사 창고가 아님(INVALID_OUTBOUND_WAREHOUSE)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "가용 재고 부족(INSUFFICIENT_STOCK) 또는 "
+                    + "이미 처리된 referenceNo인데 창고, 품목, 수량 중 하나라도 다름(REFERENCE_NO_CONFLICT). 어느 경우든 아무것도 출고되지 않음", content = @Content)
     })
     @PostMapping("/outbounds")
     public ResponseEntity<ApiResponse<OutboundResponse>> ship(@Valid @RequestBody OutboundRequest request) {
