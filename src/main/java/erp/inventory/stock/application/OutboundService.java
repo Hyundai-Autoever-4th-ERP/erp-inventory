@@ -49,10 +49,16 @@ public class OutboundService {
             }
         }
 
-        // 2. 출고 번호 선점 (멱등성). 0행이면 이미 처리된 번호 -> 기존 결과 (200)
+        // 2. 출고 번호 선점 (멱등성). 0행이면 이미 처리된 번호
+        //    - 같은 내용의 재요청 -> 기존 결과 (200)
+        //    - 다른 내용(창고, 부품, 수량) -> 409 REFERENCE_NO_CONFLICT (200이면 호출자가 새 내용대로 출고됐다고 오해할 수 있다)
         //    재고 부족(409) 등으로 실패하면 롤백되어 이 행도 사라진다 -> 재고가 채워진 뒤 같은 번호로 다시 시도할 수 있다.
         if (outboundReceiptRepository.insertIfAbsent(request.referenceNo()) == 0) {
-            return new OutboundResult(false, OutboundResponse.from(findOutboundMovements(request.referenceNo())));
+            List<StockMovement> shipped = findOutboundMovements(request.referenceNo());
+            if (!isSameOutbound(shipped, request.warehouseCode(), quantityBySku)) {
+                throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
+            }
+            return new OutboundResult(false, OutboundResponse.from(shipped));
         }
 
         // 3. 출고 창고 검사 + 공유 락 (활설 본사 창고만, 출고 중 비활성화는 기다린다)
@@ -92,6 +98,19 @@ public class OutboundService {
     private List<StockMovement> findOutboundMovements(String referenceNo) {
         return stockMovementRepository.findAllByReferenceNoAndMovementTypeOrderBySkuAsc(
                 referenceNo, MovementType.OUTBOUND);
+    }
+
+    // 이미 처리된 출고와 요청 내용(창고, sku별 수량)이 같은가
+    // performedBy는 비교하지 않는다: 처리자가 달라도 같은 출고의 재시도로 본다
+    private boolean isSameOutbound(List<StockMovement> shipped, String warehouseCode, Map<String, Integer> quantityBySku) {
+        Map<String, Integer> shippedQuantityBySku = new TreeMap<>();
+        for (StockMovement movement : shipped) {
+            if (!movement.getWarehouseCode().equals(warehouseCode)) {
+                return false;
+            }
+            shippedQuantityBySku.put(movement.getSku(), -movement.getQuantityChange());  // 이력은 음수로 저장됨
+        }
+        return shippedQuantityBySku.equals(quantityBySku);
     }
 
     // 출고 창고: 없는 코드, 지점 창고, 비활성 창고 -> 400 INVALID_OUTBOUND_WAREHOUSE

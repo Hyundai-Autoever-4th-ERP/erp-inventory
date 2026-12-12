@@ -84,11 +84,35 @@ public class OutboundControllerTest {
     void shipAgainWithSameReferenceNo() throws Exception {
         ship(body("SO-TEST-002", WH, "PART-A", 3)).andExpect(status().isCreated());
 
-        ship(body("SO-TEST-002", WH, "PART-A", 9))
+        ship(body("SO-TEST-002", WH, "PART-A", 3))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].quantity").value(3));
 
         assertThat(currentStock("PART-A")).isEqualTo(7);  // 한 번만 출고
+    }
+
+    @Test
+    @DisplayName("같은 referenceNo로 다른 내용을 요청하면 409 REFERENCE_NO_CONFLICT이고 재고는 그대로다")
+    void shipAgainWithDifferentContent() throws Exception {
+        ship(body("SO-TEST-007", WH, "PART-A", 3)).andExpect(status().isCreated());
+
+        String[] differentBodies = {
+                body("SO-TEST-007", WH, "PART-A", 9),           // 수량이 다름
+                body("SO-TEST-007", WH, "PART-B", 3),           // 부품이 다름
+                body("SO-TEST-007", "WH-HQ-001", "PART-A", 3),  // 창고가 다름
+                """
+                {"referenceNo": "SO-TEST-007", "warehouseCode": "WH-HQ-905", "performedBy": "HQ001",
+                 "items": [{"sku": "PART-A", "quantity": 3}, {"sku": "PART-B", "quantity": 1}]}
+                """                                              // 부품이 추가됨
+        };
+        for (String differentBody : differentBodies) {
+            ship(differentBody)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("REFERENCE_NO_CONFLICT"));
+        }
+
+        assertThat(currentStock("PART-A")).isEqualTo(7);   // 처음 3개만 출고
+        assertThat(currentStock("PART-B")).isEqualTo(10);
     }
 
     @Test
