@@ -47,7 +47,7 @@ public class InboundService {
 //            return new InboundResult(false, InboundResponse.from(processed));
 //        }
 
-        // 2. sku별 수량 정리 + 같은 sku 중복 검사
+        // 1. sku별 수량 정리 + 같은 sku 중복 검사
         //    TreeMap은 key(sku) 오름차순으로 정렬된다 -> 아래에서 항상 같은 순서로 처리(데드락 방지)
         Map<String, Integer> quantityBySku = new TreeMap<>();
         for (InboundItemRequest item : request.items()) {
@@ -58,12 +58,17 @@ public class InboundService {
         }
 
         // 2. 입고 번호 선점 (멱등성): 처리 기록 행을 INSERT
-        //    - 0행: 이미 처리된 번호 -> 재고는 건드리지 않고 기존 결과를 돌려준다 (200)
+        //    - 0행: 이미 처리된 번호
+        //        같은 내용의 재요청 -> 재고는 건드리지 않고 기존 결과 (200)
+        //        다른 내용(창고, 부품, 수량) -> 409 REFERENCE_NO_CONFLICT (200이면 호출자가 새 내용대로 입고됐다고 오해할 수 있다)
         //    - 같은 번호의 요청이 처리 중이면 여기서 기다렸다가, 그 요청이 커밋하면 0행이 된다.
-        //    sku가 달라도 번호가 같으면 여기서 막히므로, 한 번호는 한 요청만 반영된다.
         //    아래 단계에서 예외가 나면 롤백되어 이 행도 사라진다 -> 같은 번호로 다시 시도할 수 있다.
         if (inboundReceiptRepository.insertIfAbsent(request.referenceNo()) == 0) {
-            return new InboundResult(false, InboundResponse.from(findInboundMovements(request.referenceNo())));
+            List<StockMovement> received = findInboundMovements(request.referenceNo());
+            if (!isSameInbound(received, request.warehouseCode(), quantityBySku)) {
+                throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
+            }
+            return new InboundResult(false, InboundResponse.from(received));
         }
 
         // 3. 입고 창고 검사 + 공유 락: 존재하는 활성 본사 창고만 (본문의 참조값 오류이므로 400)
@@ -86,7 +91,7 @@ public class InboundService {
 //            return new InboundResult(false, InboundResponse.from(processed));
 //        }
 
-        // 7. 재고 증가 + 입고 이력 생성 (stocks가 sku 순이므로 이력과 응답도 sku 순)
+        // 6. 재고 증가 + 입고 이력 생성 (stocks가 sku 순이므로 이력과 응답도 sku 순)
         //    재고는 변경 감지(dirty checking)로 커밋 시 UPDATE된다.
         List<StockMovement> movements = new ArrayList<>();
         for (Stock stock : stocks) {
@@ -98,7 +103,7 @@ public class InboundService {
         }
         stockMovementRepository.saveAll(movements);
 
-        // 8. 처음 반영했으므로 201
+        // 7. 처음 반영했으므로 201
         return new InboundResult(true, InboundResponse.from(movements));
     }
 
@@ -106,6 +111,19 @@ public class InboundService {
     private List<StockMovement> findInboundMovements(String referenceNo) {
         return stockMovementRepository.findAllByReferenceNoAndMovementTypeOrderBySkuAsc(
                 referenceNo, MovementType.INBOUND);
+    }
+
+    // 이미 처리된 입고와 요청 내용(창고, sku별 수량)이 같은가
+    // performedBy는 비교하지 않는다: 처리자가 달라도 같은 입고의 재시도로 본다
+    private boolean isSameInbound(List<StockMovement> received, String warehouseCode, Map<String, Integer> quantityBySku) {
+        Map<String, Integer> receivedQuantityBySku = new TreeMap<>();
+        for (StockMovement movement : received) {
+            if (!movement.getWarehouseCode().equals(warehouseCode)) {
+                return false;
+            }
+            receivedQuantityBySku.put(movement.getSku(), movement.getQuantityChange());  // 입고 이력은 양수
+        }
+        return receivedQuantityBySku.equals(quantityBySku);
     }
 
     // 입고 창고: 없는 코드, 지점 창고, 비활성 창고 -> 400 INVALID_INBOUND_WAREHOUSE

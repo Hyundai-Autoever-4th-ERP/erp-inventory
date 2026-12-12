@@ -29,11 +29,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 입고 반영 API(I1)를 HTTP 요청/응답 수준에서 검증한다.
  * @Transactional: 테스트가 끝나면 롤백 -> 입고 결과가 DB에 남지 않는다.
  */
-@SpringBootTest(properties = "inventory.internal.procurement-token=" + InboundControllerTest.TOKEN)  // 테스트용 비밀 값
+@SpringBootTest
 @Transactional
 class InboundControllerTest {
 
-    static final String TOKEN = "test-procurement-token";
     private static final String URL = "/internal/inventory/inbounds";
 
     @Autowired
@@ -87,14 +86,42 @@ class InboundControllerTest {
         receive(body("GR-TEST-002", "WH-HQ-001", "OIL-FLT-001", 5))
                 .andExpect(status().isCreated());
 
-        // 수량을 바꿔서 다시 보내도 처음 반영된 결과(5)가 돌아온다
-        receive(body("GR-TEST-002", "WH-HQ-001", "OIL-FLT-001", 99))
+        // 같은 수량으로 재요청하면 처음 반영된 결과(5)가 돌아온다
+        receive(body("GR-TEST-002", "WH-HQ-001", "OIL-FLT-001", 5))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].quantity").value(5));
 
         assertThat(currentStock("WH-HQ-001", "OIL-FLT-001")).isEqualTo(before + 5);  // 한 번만 반영
         assertThat(inboundMovementCount("GR-TEST-002")).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("같은 referenceNo로 다른 내용을 요청하면 409 REFERENCE_NO_CONFLICT이고 재고는 그대로다")
+    void receiveAgainWithDifferentContent() throws Exception {
+        int before = currentStock("WH-HQ-001", "OIL-FLT-001");
+
+        receive(body("GR-TEST-005", "WH-HQ-001", "OIL-FLT-001", 5))
+                .andExpect(status().isCreated());
+
+        String[] differentBodies = {
+                body("GR-TEST-005", "WH-HQ-001", "OIL-FLT-001", 99),  // 수량이 다름
+                body("GR-TEST-005", "WH-HQ-001", "NEW-PART-X", 5),    // 부품이 다름
+                body("GR-TEST-005", "WH-HQ-002", "OIL-FLT-001", 5),   // 창고가 다름
+                """
+                {"referenceNo": "GR-TEST-005", "warehouseCode": "WH-HQ-001", "performedBy": "HQ001",
+                 "items": [{"sku": "OIL-FLT-001", "quantity": 5}, {"sku": "NEW-PART-X", "quantity": 1}]}
+                """                                                    // 부품이 추가됨
+        };
+        for (String differentBody : differentBodies) {
+            receive(differentBody)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("REFERENCE_NO_CONFLICT"));
+        }
+
+        assertThat(currentStock("WH-HQ-001", "OIL-FLT-001")).isEqualTo(before + 5);  // 처음 5개만 반영
+        assertThat(inboundMovementCount("GR-TEST-005")).isEqualTo(1);
+    }
+
 
     @Test
     @DisplayName("요청 값이 잘못되면 400 INVALID_INPUT_VALUE")
