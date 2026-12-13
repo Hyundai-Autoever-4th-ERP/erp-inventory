@@ -138,7 +138,7 @@ public class ReservationConcurrencyTest {
     }
 
     @Test
-    @DisplayName("같은 예약 확정과 해제가 동시에 오면 먼저 온 쪽만 반영되고 뒤 요청은 409로 거부된다")
+    @DisplayName("같은 예약에 확정과 해제가 동시에 오면 먼저 온 쪽만 반영되고 뒤 요청은 409로 거부된다")
     void confirmAndCancelRace() throws Exception {
         executor = Executors.newSingleThreadExecutor();
         receive(ref("IN-3"), List.of("PART-C"), 10);
