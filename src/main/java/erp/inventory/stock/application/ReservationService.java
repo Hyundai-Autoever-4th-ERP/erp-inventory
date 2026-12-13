@@ -24,7 +24,7 @@ import java.util.TreeMap;
  * 재고 예약 서비스 (API I3, I4, I5, Sales -> Inventory).
  *   I3 예약: 판매 주문 승인 시 가용 재고를 잡아 둔다 (reserved_stock +)
  *   I4 확정: 지점 수령 시 출고 반영 (current_stock -, reserved_stock -, OUTBOUND 이력)
- *   I4 해제: 주문 취소 시 잡아 둔 재고를 놓는다 (reserved_stock -)
+ *   I5 해제: 주문 취소 시 잡아 둔 재고를 놓는다 (reserved_stock -)
  *
  * 락 순서 (입고/출고와 같이 "번호 -> 재고 행(sku 순)"을 지킨다 -> 데드락 없음)
  *   I3: 예약 번호 선점(INSERT) -> 창고(공유 락) -> 재고 행
@@ -94,7 +94,7 @@ public class ReservationService {
     // 방금 선점했거나(처음 예약) 이미 있는(재요청) 예약을 읽는다. 없으면 코드 버그이므로 500
     private Reservation getByReferenceNo(String referenceNo) {
         return reservationRepository.findByReferenceNo(referenceNo)
-                .orElseThrow(() -> new IllegalStateException("선점할 예약을 찾을 수 없습니다: " + referenceNo));
+                .orElseThrow(() -> new IllegalStateException("선점한 예약을 찾을 수 없습니다: " + referenceNo));
     }
 
     // 예약 창고: 없는 코드, 지점 창고, 비활성 창고 -> 400 INVALID_OUTBOUND_WAREHOUSE
