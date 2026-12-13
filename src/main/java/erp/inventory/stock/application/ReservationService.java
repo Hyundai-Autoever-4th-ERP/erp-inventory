@@ -12,11 +12,18 @@ import erp.inventory.stock.domain.StockRepository;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
 import erp.inventory.warehouse.domain.WarehouseType;
+import erp.inventory.stock.application.dto.ReservationConfirmRequest;
+import erp.inventory.stock.domain.OutboundReceiptRepository;
+import erp.inventory.stock.domain.ReservationStatus;
+import erp.inventory.stock.domain.StockMovement;
+import erp.inventory.stock.domain.StockMovementRepository;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -38,6 +45,8 @@ public class ReservationService {
 
     private final ReservationRepository reservationRepository;
     private final StockRepository stockRepository;
+    private final StockMovementRepository stockMovementRepository;
+    private final OutboundReceiptRepository outboundReceiptRepository;
     private final WarehouseRepository warehouseRepository;
 
     // I3. 재고 예약: 부품별 예약 재고 증가 (전부 예약 또는 전부 실패). 현재고와 이력은 바뀌지 않는다.
@@ -91,10 +100,82 @@ public class ReservationService {
         return new ReservationResult(true, ReservationResponse.from(reservation));
     }
 
+    // I4. 예약 확정: 예약한 수량만큼 출고 (현재고 -, 예약 재고 -, OUTBOUND 이력). 이미 확정이면 현재 상태(200)
+    @Transactional
+    public ReservationResponse confirm(Long reservationId, ReservationConfirmRequest request) {
+        // 1. 예약 행 락 + 상태 확인
+        Reservation reservation = getForUpdate(reservationId);
+        if (reservation.getStatus() == ReservationStatus.CONFIRMED) {
+            return ReservationResponse.from(reservation);   // 재요청: 다시 출고하지 않는다
+        }
+        if (reservation.getStatus() == ReservationStatus.CANCELED) {
+            throw new BusinessException(ErrorCode.INVALID_RESERVATION_STATUS);
+        }
+
+        // 2. 출고 번호 선점: 같은 번호가 즉시 출고(I2)로 이미 쓰였으면 409 (한 번호는 한 번만 출고)
+        if (outboundReceiptRepository.insertIfAbsent(reservation.getReferenceNo()) == 0) {
+            throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
+        }
+
+        // 3. 재고 행 락 (sku 순) -> 예약 재고와 현재고를 함께 감소 + 출고 이력
+        Map<String, Integer> quantityBySku = reservation.quantityBySku();
+        List<StockMovement> movements = new ArrayList<>();
+        for (Stock stock : lockReservedStocks(reservation.getWarehouseCode(), quantityBySku)) {
+            int quantity = quantityBySku.get(stock.getSku());
+            stock.confirmReservation(quantity);
+            movements.add(StockMovement.outbound(
+                    reservation.getWarehouseCode(), stock.getSku(), quantity,
+                    reservation.getReferenceNo(), request.performedBy()));
+        }
+        stockMovementRepository.saveAll(movements);
+
+        // 4. 상태 변경 (RESERVED -> CONFIRMED)
+        reservation.confirm();
+        return ReservationResponse.from(reservation);
+    }
+
+    // I5. 예약 해제: 예약 재고만 감소 (현재고, 이력은 그대로). 이미 해제면 현재 상태(200)
+    @Transactional
+    public ReservationResponse cancel(Long reservationId) {
+        // 1. 예약 행 락 + 상태 확인
+        Reservation reservation = getForUpdate(reservationId);
+        if (reservation.getStatus() == ReservationStatus.CANCELED) {
+            return ReservationResponse.from(reservation);
+        }
+        if (reservation.getStatus() == ReservationStatus.CONFIRMED) {
+            throw new BusinessException(ErrorCode.INVALID_RESERVATION_STATUS);
+        }
+
+        // 2. 재고 행 락 (sku 순) -> 예약 재고 감소
+        Map<String, Integer> quantityBySku = reservation.quantityBySku();
+        for (Stock stock : lockReservedStocks(reservation.getWarehouseCode(), quantityBySku)) {
+            stock.releaseReservation(quantityBySku.get(stock.getSku()));
+        }
+
+        // 3. 상태 변경 (RESERVED -> CANCELED)
+        reservation.cancel();
+        return ReservationResponse.from(reservation);
+    }
+
     // 방금 선점했거나(처음 예약) 이미 있는(재요청) 예약을 읽는다. 없으면 코드 버그이므로 500
     private Reservation getByReferenceNo(String referenceNo) {
         return reservationRepository.findByReferenceNo(referenceNo)
                 .orElseThrow(() -> new IllegalStateException("선점한 예약을 찾을 수 없습니다: " + referenceNo));
+    }
+
+    // 확정/해제할 예약을 잠그고 읽는다. 없으면 404
+    private Reservation getForUpdate(Long reservationId) {
+        return reservationRepository.findByIdForUpdate(reservationId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESERVATION_NOT_FOUND));
+    }
+
+    // 예약한 부품의 재고 행 락. 예약할 때 행이 있었고 재고 행은 지우지 않으므로 반드시 모두 있어야 한다.
+    private List<Stock> lockReservedStocks(String warehouseCode, Map<String, Integer> quantityBySku) {
+        List<Stock> stocks = stockRepository.findAllForUpdate(warehouseCode, quantityBySku.keySet());
+        if (stocks.size() != quantityBySku.size()) {
+            throw new IllegalStateException("예약한 부품의 재고 행이 없습니다: " + quantityBySku.keySet());
+        }
+        return stocks;
     }
 
     // 예약 창고: 없는 코드, 지점 창고, 비활성 창고 -> 400 INVALID_OUTBOUND_WAREHOUSE

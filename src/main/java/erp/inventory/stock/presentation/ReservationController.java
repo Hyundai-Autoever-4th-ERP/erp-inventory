@@ -5,6 +5,7 @@ import erp.inventory.stock.application.ReservationResult;
 import erp.inventory.stock.application.ReservationService;
 import erp.inventory.stock.application.dto.ReservationRequest;
 import erp.inventory.stock.application.dto.ReservationResponse;
+import erp.inventory.stock.application.dto.ReservationConfirmRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -13,6 +14,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -53,5 +55,43 @@ public class ReservationController {
         ReservationResult result = reservationService.reserve(request);
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(ApiResponse.success(result.response()));
+    }
+
+    // I4. 예약 확정: POST /internal/inventory/reservations/{reservationId}/confirm
+    @Operation(summary = "예약 확정 (내부: Sales)",
+               description = """
+                       예약한 수량만큼 출고를 반영한다. 현재고와 예약 재고가 함께 줄고 OUTBOUND 이력이 남는다 (가용 재고는 그대로).
+                       이미 확정된 예약이면 다시 출고하지 않고 200과 현재 상태를 돌려준다 (재시도 안전).
+                       """)
+    @SecurityRequirements
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "확정 성공 또는 이미 확정된 예약"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "요청 값 오류(INVALID_INPUT_VALUE, INVALID_TYPE_VALUE)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "예약 없음(RESERVATION_NOT_FOUND)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "해제된 예약(INVALID_RESERVATION_STATUS) 또는 "
+                    + "같은 번호가 즉시 출고로 이미 쓰임(REFERENCE_NO_CONFLICT)", content = @Content)
+    })
+    @PostMapping("/{reservationId}/confirm")
+    public ApiResponse<ReservationResponse> confirm(@PathVariable Long reservationId,
+                                                    @Valid @RequestBody ReservationConfirmRequest request) {
+        return ApiResponse.success(reservationService.confirm(reservationId, request));
+    }
+
+    // I5. 예약 해제: POST /internal/inventory/reservations/{reservationId}/cancel
+    @Operation(summary = "예약 해제 (내부: Sales)",
+               description = """
+                       예약한 재고를 놓는다. 예약 재고만 줄고(가용 재고 증가) 현재고와 이력은 바뀌지 않는다.
+                       이미 해제된 예약이면 200과 현재 상태를 돌려준다 (재시도 안전).
+                       """)
+    @SecurityRequirements
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "해제 성공 또는 이미 해제된 예약"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "경로 값 형식 오류(INVALID_TYPE_VALUE)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "예약 없음(RESERVATION_NOT_FOUND)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "확정된 예약(INVALID_RESERVATION_STATUS)", content = @Content)
+    })
+    @PostMapping("/{reservationId}/cancel")
+    public ApiResponse<ReservationResponse> cancel(@PathVariable Long reservationId) {
+        return ApiResponse.success(reservationService.cancel(reservationId));
     }
 }
