@@ -240,6 +240,38 @@ public class ReservationControllerTest {
     }
 
 
+    // ===== 창고 비활성화 =====
+
+    @Test
+    @DisplayName("창고가 비활성화되면 새 예약과 즉시 출고는 400이지만, 그 전에 잡아 둔 예약은 확정하고 해제할 수 있다")
+    void reservationsMadeBeforeDeactivation() throws Exception {
+        long toConfirm = reserveAndGetId("SO-RSV-013", "PART-A", 3);
+        long toCancel = reserveAndGetId("SO-RSV-014", "PART-A", 2);
+
+        // 창고 비활성화 (W4와 같은 엔티티 메서드). 같은 테스트 트랜잭션이라 서비스도 바뀐 상태를 본다.
+        warehouseRepository.findByCode(WH).orElseThrow().deactivate();
+        entityManager.flush();
+
+        reserve(body("SO-RSV-015", WH, "PART-A", 1))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_OUTBOUND_WAREHOUSE"));
+        mockMvc.perform(post("/internal/inventory/outbounds").contentType(MediaType.APPLICATION_JSON)
+                        .content(body("SO-RSV-016", WH, "PART-A", 1)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_OUTBOUND_WAREHOUSE"));
+
+        confirm(toConfirm)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"));
+        cancel(toCancel)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELED"));
+
+        assertThat(currentStock("PART-A")).isEqualTo(7);   // 확정한 3개만 출고
+        assertThat(reservedStock("PART-A")).isZero();
+    }
+
+
     // ===== 도우미 =====
 
     private ResultActions reserve(String body) throws Exception {
