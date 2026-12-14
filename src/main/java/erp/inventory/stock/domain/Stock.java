@@ -49,6 +49,11 @@ public class Stock {
         return currentStock - reservedStock;
     }
 
+    // 재고 상태 (GONE / WARN / OK). 저장하지 않고 계산한다.
+    public StockStatus getStatus() {
+        return StockStatus.of(currentStock, safetyStock);
+    }
+
     // 입고: 현재고 증가.
     // 수량 검증은 요청 DTO에서 하지만, 엔티티도 스스로 잘못된 상태가 되지 않게 한 번 더 막는다.
     public void increase(int quantity) {

@@ -2,6 +2,7 @@ package erp.inventory.stock.domain;
 
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -10,7 +11,8 @@ import org.springframework.data.repository.query.Param;
 import java.util.Collection;
 import java.util.List;
 
-public interface StockRepository extends JpaRepository<Stock, Long> {
+// JpaSpecificationExecutor: 조건(Specification)을 조합해 조회하는 findAll(spec, pageable)을 추가로 제공한다.
+public interface StockRepository extends JpaRepository<Stock, Long>, JpaSpecificationExecutor<Stock> {
 
     // 재고 행이 없으면 0으로 만들고, 이미 있으면 아무것도 하지 않는다.
     // 처음 입고되는 부품은 잠글 행이 없으므로, 락을 걸기 전에 "행이 반드시 있도록" 보장하는 용도.
