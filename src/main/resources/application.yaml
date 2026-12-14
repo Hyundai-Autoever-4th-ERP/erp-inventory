@@ -8,7 +8,10 @@ spring:
   sql:
     init:
       mode: always
-      data-locations: classpath:master.sql
+      data-locations:
+        - classpath:master.sql
+        - classpath:stock-schema.sql
+        - classpath:demo.sql
   jpa:
     open-in-view: false
     hibernate:

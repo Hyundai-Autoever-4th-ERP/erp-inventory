@@ -38,4 +38,11 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select w from Warehouse w where w.code = :code")
     Optional<Warehouse> findByCodeForUpdate(@Param("code") String code);
+
+    // 공유 락 조회: SELECT ... FOR SHARE
+    // 여러 트랜잭션이 함께 잡을 수 있지만(입고까지는 서로 기다리지 않음),
+    // 이 락이 있는 동안 FOR UPDATE(창고 수정, 비활성화)는 트랜잭션이 끝날 때까지 기다린다.
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select w from Warehouse w where w.code = :code")
+    Optional<Warehouse> findByCodeForShare(@Param("code") String code);
 }
