@@ -181,6 +181,28 @@ public class StockControllerTest {
         }
     }
 
+    @Test
+    @DisplayName("page * size(건너뛸 행 수)가 int 최댓값 2147483647을 넘으면 400 INVALID_INPUT_VALUE, 넘지 않으면 200")
+    void pageOffsetLimit() throws Exception {
+        // 107374182 * 20 = 2147483640 <= 2147483647 -> 조회 가능 (그 페이지에는 항목이 없다)
+        getStocks(Role.HQ_STAFF, "HQ", "?warehouseCode=" + HQ + "&page=107374182&size=20")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(0))
+                .andExpect(jsonPath("$.data.totalElements").value(3));
+
+        // 2147483647을 넘는 조합 -> 400 (검증하지 않으면 조회 단계에서 JPA 예외 -> 500)
+        String[] queries = {
+                "?page=107374183&size=20",   // 2147483660
+                "?page=21474837&size=100",   // 2147483700
+                "?page=2147483647&size=2"    // 4294967294 (int로 곱하면 넘쳐서 -2가 된다)
+        };
+        for (String query : queries) {
+            getStocks(Role.HQ_STAFF, "HQ", query)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
+        }
+    }
+
 
     // ===== 도우미 =====
 

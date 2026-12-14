@@ -4,6 +4,7 @@ import erp.inventory.stock.domain.StockStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.AssertTrue;
 
 /*
  * S1. 재고 목록 검색 조건 (쿼리 파라미터).
@@ -20,7 +21,7 @@ public record StockSearchRequest(
         @Schema(description = "재고 상태 (OK, WARN: 안전재고 미만, GONE: 재고 없음)")
         StockStatus status,  // 없는 값(예: XX)이면 400
 
-        @Schema(description = "페이지 번호 (0부터)", example = "0")
+        @Schema(description = "페이지 번호 (0부터). page * size는 2147483647 이하", example = "0")
         @Min(0)
         Integer page,
 
@@ -35,6 +36,15 @@ public record StockSearchRequest(
         sku = blankToNull(sku);
         page = (page == null) ? 0 : page;             // 기본값
         size = (size == null) ? 20 : size;
+    }
+
+    // 건너뛸 행 수(offset = page * size)는 int 최댓값 이하여야 한다.
+    // JPA는 offset을 int로만 받으므로, 넘으면 조회 단계에서 예외가 나서 500이 된다 -> 요청 단계에서 400으로 막는다.
+    // (long)으로 곱한다: int끼리 곱하면 넘친 값이 음수 등으로 바뀌어 검사를 통과할 수 있다.
+    // @AssertTrue: false를 반환하면 검증 실패. 메서드 이름이 is로 시작해야 검증 대상으로 인식된다.
+    @AssertTrue
+    public boolean isOffsetInRange() {
+        return (long) page * size <= Integer.MAX_VALUE;
     }
 
     private static String blankToNull(String value) {
