@@ -19,9 +19,23 @@ public final class StockSpecifications {
         return (root, query, cb) -> cb.equal(root.get("warehouseCode"), warehouseCode);
     }
 
-    // WHERE lower(sku) LIKE '%keyword%' (부분 일치, 대소문자 무시)
+    // LIKE 이스케이프 문자 (역슬래시 1개. 자바 문자 리터럴에서는 '\\'로 쓴다)
+    // 꼭 지정해야 한다: 지정하지 않으면 Hibernate가 "이스케이프 없음"으로 보내서 \도 그냥 글자가 된다.
+    private static final char LIKE_ESCAPE = '\\';
+
+    // WHERE lower(sku) LIKE '%keyword%' ESCAPE '\' (부분 일치, 대소문자 무시)
+    // 입력값의 %, _, \는 와일드카드가 아니라 글자 그대로 비교한다 (예: "_" 검색 -> 밑줄이 들어 있는 sku만)
     public static Specification<Stock> skuContains(String keyword) {
-        return (root, query, cb) -> cb.like(cb.lower(root.get("sku")), "%" + keyword.toLowerCase() + "%");
+        String pattern = "%" + escapeLike(keyword.toLowerCase()) + "%";
+        return (root, query, cb) -> cb.like(cb.lower(root.get("sku")), pattern, LIKE_ESCAPE);
+    }
+
+    // LIKE 특수문자 앞에 이스케이프 문자를 붙인다: \ -> \\, % -> \%, _ -> \_
+    // 이스케이프 문자(\)를 가장 먼저 바꾼다. 나중에 바꾸면 앞에서 붙인 \까지 다시 바뀐다 ("_" -> "\_" -> "\\_").
+    private static String escapeLike(String value) {
+        return value.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 
     // 상태 조건. StockStatus.of()와 같은 규칙을 SQL 조건으로 표현한다.

@@ -162,6 +162,25 @@ public class StockControllerTest {
         }
     }
 
+    @Test
+    @DisplayName("sku 검색에서 %, _, \\는 와일드카드가 아니라 글자 그대로 비교한다 (그 문자가 들어 있는 품번만 조회)")
+    void searchBySkuWithLikeSpecialCharacters() throws Exception {
+        // 특수문자가 들어 있는 품번 3건 추가 (setUp의 TEST-PART-A, B, C에는 %, _, \가 없다)
+        insertStock(HQ, "TEST_UNDERSCORE", 1, 0, 0);
+        insertStock(HQ, "TEST%PERCENT", 1, 0, 0);
+        insertStock(HQ, "TEST\\BACKSLASH", 1, 0, 0);  // 자바 문자열의 "\\"는 역슬래시 1개
+
+        String[][] cases = {{"_", "TEST_UNDERSCORE"}, {"%", "TEST%PERCENT"}, {"\\", "TEST\\BACKSLASH"}};
+        for (String[] c : cases) {
+            // param(): 값을 그대로 쿼리 파라미터로 넣는다 (실제 HTTP 요청에서는 %는 %25, \는 %5C로 인코딩해서 보낸다)
+            mockMvc.perform(get(URL).param("warehouseCode", HQ).param("sku", c[0])
+                            .header(HttpHeaders.AUTHORIZATION, token(Role.HQ_STAFF, "HQ")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.totalElements").value(1))
+                    .andExpect(jsonPath("$.data.content[0].sku").value(c[1]));
+        }
+    }
+
 
     // ===== 도우미 =====
 

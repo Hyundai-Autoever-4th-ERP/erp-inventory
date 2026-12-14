@@ -14,7 +14,7 @@ public record StockSearchRequest(
         @Schema(description = "창고 코드 (정확히 일치). 지점 사용자는 자기 창고만 가능", example = "WH-HQ-001")
         String warehouseCode,
 
-        @Schema(description = "부품 코드 검색 (부분 일치, 대소문자 무시)", example = "oil")
+        @Schema(description = "부품 코드 검색 (부분 일치, 대소문자 무시. %, _도 글자 그대로 검색)", example = "oil")
         String sku,
 
         @Schema(description = "재고 상태 (OK, WARN: 안전재고 미만, GONE: 재고 없음)")
