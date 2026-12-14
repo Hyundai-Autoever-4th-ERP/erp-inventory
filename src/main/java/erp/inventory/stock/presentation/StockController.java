@@ -30,7 +30,7 @@ public class StockController {
 
     // S1. 전사 재고 목록: GET /api/inventory/stocks
     @Operation(summary = "재고 목록 조회",
-               description = "창고, 부품 코드, 상태로 필터링한다. HQ는 전체, 지점 사용자는 자기 창고만 조회한다."
+               description = "창고, 부품 코드, 상태로 필터링한다. HQ는 전체, 지점 사용자는 자기 창고만 조회한다. "
                              + "정렬: 창고 코드, 부품 코드 오름차순")
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공"),
