@@ -75,36 +75,39 @@ public class InboundService {
         //    입고가 끝날 때까지 창고 비활성화(FOR UPDATE)는 기다린다.
         validateInboundWarehouse(request.warehouseCode());
 
-        // 4. 재고 행 보장: 처음 입고되는 부품은 행이 없어서 잠글 수 없으므로 먼저 만든다 (sku 순)
-        for (String sku : quantityBySku.keySet()) {
-            stockRepository.insertIfAbsent(request.warehouseCode(), sku);
+        // 4. 재고 증가 + 입고 이력 저장 (I6과 같은 코드 -> increaseStocks)
+        List<StockMovement> movements = increaseStocks(
+                request.warehouseCode(), quantityBySku, request.referenceNo(), request.performedBy());
+
+        // 5. 처음 반영했으므로 201
+        return new InboundResult(true, InboundResponse.from(movements));
+    }
+
+    // 재고 증가 + 입고 이력 저장 (I1, I6 공통). quantityBySku: sku 순(TreeMap), 수량 > 0
+    // 반환: 저장한 입고 이력 (sku 순)
+    private List<StockMovement> increaseStocks(String warehouseCode, Map<String, Integer> quantityBySku,
+                                               String referenceNo, String performedBy) {
+        if (quantityBySku.isEmpty()) {
+            return List.of();  // 늘릴 부품이 없음 (I6에서 모든 부품을 0개 받은 경우)
         }
 
-        // 5. 재고 행 비관적 락 (sku 순, SELECT ... FOR UPDATE)
-        //    같은 재고에 동시에 들어온 다른 입고는 이 트랜잭션이 끝날 때까지 기다린다 -> 갱신 손실 방지
-        List<Stock> stocks = stockRepository.findAllForUpdate(request.warehouseCode(), quantityBySku.keySet());
+        // 재고 행 보장: 처음 입고되는 부품은 행이 없어서 잠글 수 없으므로 먼저 만든다 (sku 순)
+        for (String sku : quantityBySku.keySet()) {
+            stockRepository.insertIfAbsent(warehouseCode, sku);
+        }
 
-        // 6. 락을 잡은 뒤 한 번 더 확인 (같은 입고 번호의 요청이 "동시에" 들어온 경우)
-        //    먼저 들어온 요청이 커밋해야 락이 풀리므로, 여기서는 그 결과(이력)가 보인다.
-//        processed = findInboundMovements(request.referenceNo());
-//        if (!processed.isEmpty()) {
-//            return new InboundResult(false, InboundResponse.from(processed));
-//        }
+        // 재고 행 비관적 락 (sku 순, SELECT ... FOR UPDATE) -> 갱신 손실, 데드락 방지
+        List<Stock> stocks = stockRepository.findAllForUpdate(warehouseCode, quantityBySku.keySet());
 
-        // 6. 재고 증가 + 입고 이력 생성 (stocks가 sku 순이므로 이력과 응답도 sku 순)
-        //    재고는 변경 감지(dirty checking)로 커밋 시 UPDATE된다.
+        // 재고 증가 + 입고 이력 (재고는 변경 감지로 커밋 시 UPDATE)
         List<StockMovement> movements = new ArrayList<>();
         for (Stock stock : stocks) {
             int quantity = quantityBySku.get(stock.getSku());
             stock.increase(quantity);
-            movements.add(StockMovement.inbound(
-                    request.warehouseCode(), stock.getSku(), quantity,
-                    request.referenceNo(), request.performedBy()));
+            movements.add(StockMovement.inbound(warehouseCode, stock.getSku(), quantity, referenceNo, performedBy));
         }
         stockMovementRepository.saveAll(movements);
-
-        // 7. 처음 반영했으므로 201
-        return new InboundResult(true, InboundResponse.from(movements));
+        return movements;
     }
 
     // 같은 입고 번호로 저장된 입고 이력 (sku 순)
