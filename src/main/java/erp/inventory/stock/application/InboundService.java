@@ -6,6 +6,9 @@ import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.stock.application.dto.InboundItemRequest;
 import erp.inventory.stock.application.dto.InboundRequest;
 import erp.inventory.stock.application.dto.InboundResponse;
+import erp.inventory.stock.application.dto.BranchInboundItemRequest;
+import erp.inventory.stock.application.dto.BranchInboundRequest;
+import erp.inventory.stock.application.dto.BranchInboundResponse;
 import erp.inventory.stock.domain.*;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
@@ -20,7 +23,11 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /*
- * 입고 반영 서비스 (API I1, Procurement -> Inventory).
+ * 입고 반영 서비스.
+ *   I1 본사 입고 (Procurement -> Inventory): 구매 물품이 본사 창고에 들어옴
+ *   I6 지점 입고 (Sales -> Inventory): 본사에서 출고(I2, I4)한 판매 주문 물품이 지점에 도착함
+ *
+ *   두 API 모두 inbound_receipts로 번호를 선점한다 -> 한 번호는 I1이든 I6이든 한 번만 입고된다.
  *
  * 락 순서 (모든 입고가 같은 순서로 잡는다 -> 데드락 없음)
  *   1. 입고 번호 (inbound_receipts 행)
@@ -83,6 +90,52 @@ public class InboundService {
         return new InboundResult(true, InboundResponse.from(movements));
     }
 
+    // I6. 지점 입고 반영: 출고(I2 또는 I4)된 판매 주문 물품이 지점에 도착하면 실수령량만큼 지점 현재고 증가 + INBOUND 이력
+    //     출고 번호(판매 주문 번호)를 입고 번호로도 쓴다. 출고량과 실수령량의 차이는 재고에 반영하지 않는다(본사 출고는 이미 반영됨).
+    @Transactional
+    public BranchInboundResult receiveAtBranch(String referenceNo, BranchInboundRequest request) {
+        // 1. sku별 실수령량 정리 + 같은 sku 중복 검사 (sku 순)
+        Map<String, Integer> receivedBySku = new TreeMap<>();
+        for (BranchInboundItemRequest item : request.items()) {
+            if (receivedBySku.put(item.sku(), item.receivedQuantity()) != null) {
+                throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
+            }
+        }
+        // 실제로 늘릴 부품만 남긴다: 0개 받은 부품은 재고도 이력도 바뀌지 않는다 (이력은 변화량 0을 저장하지 않는다)
+        Map<String, Integer> increaseBySku = new TreeMap<>(receivedBySku);
+        increaseBySku.values().removeIf(quantity -> quantity == 0);
+
+        // 2. 입고 번호 선점 (I1과 같은 방식). 이미 처리된 번호면 같은 내용 200, 다른 내용 409
+        if (inboundReceiptRepository.insertIfAbsent(referenceNo) == 0) {
+            List<StockMovement> received = findInboundMovements(referenceNo);
+            if (!isSameInbound(received, request.receivingWarehouseCode(), increaseBySku)) {
+                throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
+            }
+            return new BranchInboundResult(false, BranchInboundResponse.of(
+                    referenceNo, request.receivingWarehouseCode(), findOutboundMovements(referenceNo), received));
+        }
+
+        // 3. 출고 기록: 이 번호로 출고된 적이 없으면 404 (URL이 가리키는 출고가 없음)
+        List<StockMovement> outbounds = findOutboundMovements(referenceNo);
+        if (outbounds.isEmpty()) {
+            throw new BusinessException(ErrorCode.OUTBOUND_NOT_FOUND);
+        }
+
+        // 4. 받는 창고 검사 + 공유 락 (출고 이력은 한 창고에서만 나가므로 첫 이력의 창고가 출고 창고)
+        validateReceivingWarehouse(request.receivingWarehouseCode(), outbounds.getFirst().getWarehouseCode());
+
+        // 5. 품목 검사: 출고된 부품과 정확히 같고, 부품마다 실수령량 <= 출고량
+        validateReceivedItems(outbounds, receivedBySku);
+
+        // 6. 지점 재고 증가 + 입고 이력 저장 (I1과 같은 코드)
+        List<StockMovement> movements = increaseStocks(
+                request.receivingWarehouseCode(), increaseBySku, referenceNo, request.performedBy());
+
+        // 7. 처음 반영했으므로 201
+        return new BranchInboundResult(true, BranchInboundResponse.of(
+                referenceNo, request.receivingWarehouseCode(), outbounds, movements));
+    }
+
     // 재고 증가 + 입고 이력 저장 (I1, I6 공통). quantityBySku: sku 순(TreeMap), 수량 > 0
     // 반환: 저장한 입고 이력 (sku 순)
     private List<StockMovement> increaseStocks(String warehouseCode, Map<String, Integer> quantityBySku,
@@ -127,6 +180,40 @@ public class InboundService {
             receivedQuantityBySku.put(movement.getSku(), movement.getQuantityChange());  // 입고 이력은 양수
         }
         return receivedQuantityBySku.equals(quantityBySku);
+    }
+
+    // 같은 출고 번호로 저장된 출고 이력 (sku 순). 변화량은 음수
+    private List<StockMovement> findOutboundMovements(String referenceNo) {
+        return stockMovementRepository.findAllByReferenceNoAndMovementTypeOrderBySkuAsc(
+                referenceNo, MovementType.OUTBOUND);
+    }
+
+    // 받는 창고: 없는 코드, 본사 창고, 비활성 지점, 출고 창고에서 공급받지 않는 지점 -> 400 INVALID_RECEIVING_WAREHOUSE
+    // 공유 락(FOR SHARE): 입고가 끝날 때까지 창고 비활성화, 공급 창고 변경(FOR UPDATE)은 기다린다.
+    private void validateReceivingWarehouse(String warehouseCode, String outboundWarehouseCode) {
+        Warehouse warehouse = warehouseRepository.findByCodeForShare(warehouseCode)
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_RECEIVING_WAREHOUSE));
+        if (warehouse.getType() != WarehouseType.BRANCH || !warehouse.isActive()
+                || !outboundWarehouseCode.equals(warehouse.getSupplyWarehouseCode())) {
+            throw new BusinessException(ErrorCode.INVALID_RECEIVING_WAREHOUSE);
+        }
+    }
+
+    // 수령 품목: 출고된 부품과 정확히 같아야 하고(빠진 부품, 없던 부품 X), 부품마다 실수령량 <= 출고량
+    //   -> 400 INVALID_RECEIVED_ITEMS
+    private void validateReceivedItems(List<StockMovement> outbounds, Map<String, Integer> receivedBySku) {
+        Map<String, Integer> shippedBySku = new TreeMap<>();
+        for (StockMovement outbound : outbounds) {
+            shippedBySku.put(outbound.getSku(), -outbound.getQuantityChange());  // 출고 이력은 음수 -> 출고량
+        }
+        if (!shippedBySku.keySet().equals(receivedBySku.keySet())) {
+            throw new BusinessException(ErrorCode.INVALID_RECEIVED_ITEMS);
+        }
+        for (Map.Entry<String, Integer> received : receivedBySku.entrySet()) {
+            if (received.getValue() > shippedBySku.get(received.getKey())) {
+                throw new BusinessException(ErrorCode.INVALID_RECEIVED_ITEMS);
+            }
+        }
     }
 
     // 입고 창고: 없는 코드, 지점 창고, 비활성 창고 -> 400 INVALID_INBOUND_WAREHOUSE
