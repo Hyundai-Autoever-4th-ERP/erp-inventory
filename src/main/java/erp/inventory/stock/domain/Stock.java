@@ -70,4 +70,37 @@ public class Stock {
         }
         this.currentStock -= quantity;
     }
+
+    // 예약: 예약 재고 증가 (현재고는 그대로). 가용 재고만큼만 예약할 수 있다.
+    public void reserve(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("예약 수량은 1 이상이어야 합니다: " + quantity);
+        }
+        if (quantity > getAvailableStock()) {
+            throw new IllegalStateException("가용 재고보다 많이 예약할 수 없습니다: " + quantity);
+        }
+        this.reservedStock += quantity;
+    }
+
+    // 예약 확정(출고): 예약 재고와 현재고를 함께 감소. 가용 재고(현재고 - 예약)는 그대로다.
+    public void confirmReservation(int quantity) {
+        requireReserved(quantity);
+        this.reservedStock -= quantity;
+        this.currentStock -= quantity;
+    }
+
+    // 예약 해제: 예약 재고만 감소 -> 그만큼 가용 재고가 다시 늘어난다.
+    public void releaseReservation(int quantity) {
+        requireReserved(quantity);
+        this.reservedStock -= quantity;
+    }
+
+    private void requireReserved(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("수량은 1 이상이어야 합니다: " + quantity);
+        }
+        if (quantity > reservedStock) {
+            throw new IllegalStateException("예약 재고보다 많이 줄일 수 없습니다: " + quantity);
+        }
+    }
 }
