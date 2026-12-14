@@ -37,6 +37,12 @@ import java.util.TreeMap;
  *   I3: 예약 번호 선점(INSERT) -> 창고(공유 락) -> 재고 행
  *   I4: 예약 행(FOR UPDATE) -> 출고 번호 선점(INSERT) -> 재고 행
  *   I5: 예약 행(FOR UPDATE) -> 재고 행
+ *
+ * 창고 정책
+ *   새 예약(I3)은 활성 본사 창고만 받는다 (즉시 출고와 같은 규칙).
+ *   확정(I4)과 해제(I5)는 창고 활성 여부를 보지 않는다. 비활성화 전에 승인된 주문은 끝까지 처리해야 하기 때문이다.
+ *   - 확정은 지점이 이미 물건을 받은 뒤 호출된다. 막으면 물건은 나갔는데 현재고에는 남아 장부가 틀어진다.
+ *   - 해제는 잡아 둔 재고를 놓는 것이라 언제든 가능해야 한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -102,6 +108,7 @@ public class ReservationService {
 
     // I4. 예약 확정: 예약한 수량만큼 출고 (현재고 -, 예약 재고 -, OUTBOUND 이력). 이미 확정이면 현재 상태(200)
     @Transactional
+    // 창고 활성 여부는 보지 않는다 (클래스 주석의 창고 정책 참고)
     public ReservationResponse confirm(Long reservationId, ReservationConfirmRequest request) {
         // 1. 예약 행 락 + 상태 확인
         Reservation reservation = getForUpdate(reservationId);

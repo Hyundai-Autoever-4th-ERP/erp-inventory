@@ -62,6 +62,7 @@ public class ReservationController {
                description = """
                        예약한 수량만큼 출고를 반영한다. 현재고와 예약 재고가 함께 줄고 OUTBOUND 이력이 남는다 (가용 재고는 그대로).
                        이미 확정된 예약이면 다시 출고하지 않고 200과 현재 상태를 돌려준다 (재시도 안전).
+                       창고가 비활성화돼도 비활성화 전에 잡아 둔 예약은 확정할 수 있다 (지점이 이미 받은 출고를 반영).
                        """)
     @SecurityRequirements
     @ApiResponses({
@@ -82,6 +83,7 @@ public class ReservationController {
                description = """
                        예약한 재고를 놓는다. 예약 재고만 줄고(가용 재고 증가) 현재고와 이력은 바뀌지 않는다.
                        이미 해제된 예약이면 200과 현재 상태를 돌려준다 (재시도 안전).
+                       창고가 비활성화돼도 해제할 수 있다.
                        """)
     @SecurityRequirements
     @ApiResponses({
