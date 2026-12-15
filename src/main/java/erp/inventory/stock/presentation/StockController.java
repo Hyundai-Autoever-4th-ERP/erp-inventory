@@ -7,6 +7,7 @@ import erp.inventory.global.response.PageResponse;
 import erp.inventory.stock.application.StockService;
 import erp.inventory.stock.application.dto.StockResponse;
 import erp.inventory.stock.application.dto.StockSearchRequest;
+import erp.inventory.stock.application.dto.StockSummaryResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -51,5 +52,24 @@ public class StockController {
             @ParameterObject @Valid @ModelAttribute StockSearchRequest request) {
         // 2. 쿼리 파라미터 -> record + 검증
         return ApiResponse.success(stockService.getStocks(loginUser, request));
+    }
+
+    // 재고 KPI: GET /api/inventory/stocks/summary
+    @Operation(summary = "재고 KPI 조회",
+            description = """
+                    재고 조회 화면 상단 카드 4개. 화면에 들어올 때 목록 API와 별도로 한 번 호출한다.
+                    범위: HQ(ADMIN, HQ_MANAGER, HQ_STAFF)는 전사, 지점 사용자는 자기 창고. 검색 조건은 받지 않는다.
+                    - totalSkuCount: 범위 안 재고의 활성 부품 수 (Item 기준, 여러 창고에 있어도 1)
+                    - lowStockCount / outOfStockCount: 상태 WARN / GONE 재고 행 수 (목록의 status 필터 결과 건수와 같다)
+                    - recentAdjustmentCount: 오늘 포함 최근 7일(한국 시간) 조정(ADJUST) 이력 건수, 초기 재고 등록 제외
+                    """)
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "토큰 없음/형식 오류(UNAUTHORIZED)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "Item 서비스 장애로 활성 부품을 확인할 수 없음(ITEM_SERVICE_UNAVAILABLE)", content = @Content)
+    })
+    @GetMapping("/summary")
+    public ApiResponse<StockSummaryResponse> getSummary(@LoginUser AuthUser loginUser) {
+        return ApiResponse.success(stockService.getSummary(loginUser));
     }
 }

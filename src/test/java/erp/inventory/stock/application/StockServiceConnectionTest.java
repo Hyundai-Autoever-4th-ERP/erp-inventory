@@ -59,6 +59,21 @@ class StockServiceConnectionTest {
         assertThat(result.get()).isEqualTo("connected");
     }
 
+    @Test
+    @DisplayName("재고 KPI: Item 응답을 기다리는 동안 DB 커넥션을 잡고 있지 않다")
+    void getSummaryReleasesConnectionWhileCallingItem() {
+        AtomicReference<String> result = new AtomicReference<>();
+        given(itemClient.findAll()).willAnswer(invocation -> {
+            result.set(tryGetConnection());
+            return List.of(new ItemInfo("OIL-FLT-001", "오일필터", "엔진/필터", true));
+        });
+
+        AuthUser hqUser = new AuthUser("TEST001", "테스터", Role.HQ_STAFF, TenancyType.HQ, "HQ");
+        stockService.getSummary(hqUser);
+
+        assertThat(result.get()).isEqualTo("connected");
+    }
+
     private String tryGetConnection() {
         try (Connection connection = dataSource.getConnection()) {
             return "connected";
