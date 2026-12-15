@@ -7,14 +7,17 @@ import erp.inventory.global.auth.Role;
 import erp.inventory.global.exception.BusinessException;
 import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.global.response.PageResponse;
+import erp.inventory.global.time.TimeZones;
 import erp.inventory.stock.application.dto.StockResponse;
 import erp.inventory.stock.application.dto.StockSearchRequest;
 import erp.inventory.stock.application.dto.StockSort;
+import erp.inventory.stock.application.dto.StockSummaryResponse;
 import erp.inventory.stock.domain.LastAdjustment;
 import erp.inventory.stock.domain.MovementType;
 import erp.inventory.stock.domain.Stock;
 import erp.inventory.stock.domain.StockMovementRepository;
 import erp.inventory.stock.domain.StockRepository;
+import erp.inventory.stock.domain.StockStatus;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
 import lombok.RequiredArgsConstructor;
@@ -23,10 +26,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -40,6 +45,9 @@ public class StockService {
 
     // demo.sql 초기 재고 시드 이력의 처리 번호. 사람이 한 조정이 아니므로 "최근 조정일"에서 뺀다
     private static final String INITIAL_STOCK_REFERENCE_NO = "INITIAL-STOCK";
+
+    // KPI "최근 7일 조정"의 기간 (오늘 포함)
+    private static final int RECENT_ADJUSTMENT_DAYS = 7;
 
     private final StockRepository stockRepository;
     private final StockMovementRepository stockMovementRepository;
@@ -55,9 +63,7 @@ public class StockService {
         List<String> warehouseCodes = resolveWarehouseCodes(loginUser, request.warehouseCodes());
 
         // 2. 그 창고들의 재고 행
-        List<Stock> stocks = warehouseCodes.isEmpty()
-                ? stockRepository.findAll()
-                : stockRepository.findAllByWarehouseCodeIn(warehouseCodes);
+        List<Stock> stocks = findStocks(warehouseCodes);
 
         // 3. 화면에 함께 보여줄 정보: 부품명(Item), 창고명, 최근 조정일
         Map<String, String> itemNameBySku = itemClient.findAll().stream()
@@ -83,6 +89,53 @@ public class StockService {
 
         // 5. 요청한 페이지만 잘라서 응답
         return PageResponse.of(rows, request.page(), request.size());
+    }
+
+    // 재고 KPI (화면 상단 카드 4개). 검색 조건 없이 화면에 들어올 때 한 번 호출한다.
+    // 범위: HQ는 전사, 지점은 자기 창고 (S1 목록과 같은 소속 격리 규칙)
+    // 부족, 재고 없음은 재고 행 수로 센다 -> 카드를 눌러 목록을 상태로 필터링하면 같은 건수가 나온다
+    public StockSummaryResponse getSummary(AuthUser loginUser) {
+        // 1. 범위: 요청 창고 없이 격리 규칙만 적용 -> HQ는 빈 목록(전체), 지점은 [자기 창고]
+        List<String> warehouseCodes = resolveWarehouseCodes(loginUser, List.of());
+        List<Stock> stocks = findStocks(warehouseCodes);
+
+        // 2. 총 SKU: 범위 안 재고 행의 부품 중 Item에서 활성인 부품 (여러 창고에 있어도 1개)
+        Set<String> activeSkus = itemClient.findAll().stream()
+                .filter(ItemInfo::active)
+                .map(ItemInfo::sku)
+                .collect(Collectors.toSet());
+        long totalSkuCount = stocks.stream()
+                .map(Stock::getSku)
+                .filter(activeSkus::contains)
+                .distinct()
+                .count();
+
+        // 3. 부족, 재고 없음: 목록과 같은 상태 계산(Stock.getStatus)으로 센다
+        long lowStockCount = countByStatus(stocks, StockStatus.WARN);
+        long outOfStockCount = countByStatus(stocks, StockStatus.GONE);
+
+        // 4. 최근 7일 조정: 한국 시간으로 6일 전 0시부터 지금까지 (오늘 포함 7일). 초기 재고 등록은 제외
+        Instant from = LocalDate.now(TimeZones.KST)
+                .minusDays(RECENT_ADJUSTMENT_DAYS - 1)
+                .atStartOfDay(TimeZones.KST)
+                .toInstant();
+        // 범위는 "전체" 또는 "지점 창고 1개"뿐이다 -> 전체면 null(창고 조건 없음)
+        String warehouseCode = warehouseCodes.isEmpty() ? null : warehouseCodes.getFirst();
+        long recentAdjustmentCount = stockMovementRepository.countSince(
+                MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, warehouseCode);
+
+        return new StockSummaryResponse(totalSkuCount, lowStockCount, outOfStockCount, recentAdjustmentCount);
+    }
+
+    // 창고 목록의 재고 행 (빈 목록 = 전체 창고)
+    private List<Stock> findStocks(List<String> warehouseCodes) {
+        return warehouseCodes.isEmpty()
+                ? stockRepository.findAll()
+                : stockRepository.findAllByWarehouseCodeIn(warehouseCodes);
+    }
+
+    private static long countByStatus(List<Stock> stocks, StockStatus status) {
+        return stocks.stream().filter(stock -> stock.getStatus() == status).count();
     }
 
     // 소속 격리: HQ(ADMIN, HQ_MANAGER, HQ_STAFF)는 요청한 창고들(없으면 전체),

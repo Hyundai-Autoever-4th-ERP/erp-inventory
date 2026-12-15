@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.time.Instant;
 
 public interface StockMovementRepository extends JpaRepository<StockMovement, Long> {
 
@@ -22,4 +23,18 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, Lo
             """)
     List<LastAdjustment> findLastAdjustments(@Param("movementType") MovementType movementType,
                                              @Param("excludedReferenceNo") String excludedReferenceNo);
+
+    // 기간(from 이후) 안의 이력 건수 (재고 KPI의 "최근 7일 조정")
+    // warehouseCode가 null이면 전체 창고, 값이 있으면 그 창고만
+    @Query("""
+            select count(m)
+            from StockMovement m
+            where m.movementType = :movementType and m.referenceNo <> :excludedReferenceNo
+              and m.createdAt >= :from
+              and (:warehouseCode is null or m.warehouseCode = :warehouseCode)
+            """)
+    long countSince(@Param("movementType") MovementType movementType,
+                    @Param("excludedReferenceNo") String excludedReferenceNo,
+                    @Param("from") Instant from,
+                    @Param("warehouseCode") String warehouseCode);
 }
