@@ -16,6 +16,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,6 +71,21 @@ class StockServiceConnectionTest {
 
         AuthUser hqUser = new AuthUser("TEST001", "테스터", Role.HQ_STAFF, TenancyType.HQ, "HQ");
         stockService.getSummary(hqUser);
+
+        assertThat(result.get()).isEqualTo("connected");
+    }
+
+    @Test
+    @DisplayName("부품 상세: Item 응답을 기다리는 동안 DB 커넥션을 잡고 있지 않다")
+    void getItemStocksReleasesConnectionWhileCallingItem() {
+        AtomicReference<String> result = new AtomicReference<>();
+        given(itemClient.findBySku("OIL-FLT-001")).willAnswer(invocation -> {
+            result.set(tryGetConnection());
+            return Optional.of(new ItemInfo("OIL-FLT-001", "오일필터", "엔진/필터", true));
+        });
+
+        AuthUser hqUser = new AuthUser("TEST001", "테스터", Role.HQ_STAFF, TenancyType.HQ, "HQ");
+        stockService.getItemStocks(hqUser, "OIL-FLT-001");  // 시드 데이터에 있는 품번
 
         assertThat(result.get()).isEqualTo("connected");
     }

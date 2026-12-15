@@ -8,6 +8,7 @@ import erp.inventory.global.exception.BusinessException;
 import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.global.response.PageResponse;
 import erp.inventory.global.time.TimeZones;
+import erp.inventory.stock.application.dto.ItemStockResponse;
 import erp.inventory.stock.application.dto.StockResponse;
 import erp.inventory.stock.application.dto.StockSearchRequest;
 import erp.inventory.stock.application.dto.StockSort;
@@ -15,6 +16,7 @@ import erp.inventory.stock.application.dto.StockSummaryResponse;
 import erp.inventory.stock.domain.LastAdjustment;
 import erp.inventory.stock.domain.MovementType;
 import erp.inventory.stock.domain.Stock;
+import erp.inventory.stock.domain.StockMovement;
 import erp.inventory.stock.domain.StockMovementRepository;
 import erp.inventory.stock.domain.StockRepository;
 import erp.inventory.stock.domain.StockStatus;
@@ -24,6 +26,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
@@ -76,8 +79,7 @@ public class StockService {
         // 3. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 창고명, 최근 조정일
         StockSnapshot snapshot = readOnly(() -> new StockSnapshot(
                 findStocks(warehouseCodes),
-                warehouseRepository.findAll().stream()
-                        .collect(Collectors.toMap(Warehouse::getCode, Warehouse::getName)),
+                warehouseNames(),
                 stockMovementRepository.findLastAdjustments(MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO).stream()
                         .collect(Collectors.toMap(
                                 adjustment -> new StockKey(adjustment.getWarehouseCode(), adjustment.getSku()),
@@ -142,6 +144,48 @@ public class StockService {
         return new StockSummaryResponse(totalSkuCount, lowStockCount, outOfStockCount, snapshot.recentAdjustmentCount());
     }
 
+    // S3. 부품 상세 (재고 조회 화면의 행 클릭 우측 패널)
+    // 조회 범위(HQ 전사, 지점 자기 창고) 안에 그 부품의 재고가 없으면 404
+    // -> 지점 사용자가 다른 지점에만 있는 부품을 직접 요청해도 "없음"으로 보인다 (존재 사실을 숨긴다)
+    // 트랜잭션: DB 조회(재고, 최근 이동, 창고명)는 REPEATABLE_READ 읽기 트랜잭션 하나로 같은 시점을 보고,
+    //          Item 호출은 그 트랜잭션이 끝난 뒤에 한다 (응답을 기다리는 동안 DB 커넥션을 잡지 않는다)
+    public ItemStockResponse getItemStocks(AuthUser loginUser, String sku) {
+        // 1. 조회 범위 (HQ는 빈 목록 = 전체, 지점은 [자기 창고])
+        List<String> warehouseCodes = resolveWarehouseCodes(loginUser, List.of());
+
+        // 2. DB 조회: 범위 안의 창고별 재고(창고 코드 순) + 그 창고들의 최근 이동 5건 + 창고명
+        //    기본 격리 수준(READ COMMITTED)은 쿼리마다 그 순간에 커밋된 데이터를 본다.
+        //    -> 두 쿼리 사이에 입고가 커밋되면 "현재고 10 + 최근 이동에 +5"처럼 서로 다른 시점이 섞인다.
+        //    REPEATABLE_READ는 트랜잭션의 첫 쿼리 시점 스냅샷을 끝까지 보므로 재고와 이력이 같은 시점이 된다.
+        DetailSnapshot snapshot = readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> {
+            List<Stock> stocks = stockRepository.findAllBySkuOrderByWarehouseCodeAsc(sku).stream()
+                    .filter(stock -> warehouseCodes.isEmpty() || warehouseCodes.contains(stock.getWarehouseCode()))
+                    .toList();
+            if (stocks.isEmpty()) {
+                return null;  // 범위 안에 재고 없음 -> 아래에서 404 (이력, 창고명은 조회하지 않는다)
+            }
+            // 이력은 재고 행이 있는 창고에만 생긴다 -> 위에서 찾은 창고들의 이력만
+            List<String> stockWarehouseCodes = stocks.stream().map(Stock::getWarehouseCode).toList();
+            List<StockMovement> movements = stockMovementRepository
+                    .findTop5BySkuAndWarehouseCodeInOrderByCreatedAtDescIdDesc(sku, stockWarehouseCodes);
+            return new DetailSnapshot(stocks, movements, warehouseNames());
+        });
+        if (snapshot == null) {
+            throw new BusinessException(ErrorCode.STOCK_NOT_FOUND);
+        }
+
+        // 3. 부품 정보 (Item, 트랜잭션 밖). 그 품번 하나만 조회한다. 없으면 이름, 분류 null, 비활성으로 응답
+        ItemInfo item = itemClient.findBySku(sku).orElse(null);
+
+        return ItemStockResponse.of(sku, item, snapshot.stocks(), snapshot.warehouseNameByCode(), snapshot.movements());
+    }
+
+    // 창고 코드 -> 창고명 (트랜잭션 안에서 부른다)
+    private Map<String, String> warehouseNames() {
+        return warehouseRepository.findAll().stream()
+                .collect(Collectors.toMap(Warehouse::getCode, Warehouse::getName));
+    }
+
     // 창고 목록의 재고 행 (빈 목록 = 전체 창고). 트랜잭션 안에서 부른다
     private List<Stock> findStocks(List<String> warehouseCodes) {
         return warehouseCodes.isEmpty()
@@ -156,8 +200,14 @@ public class StockService {
     // 읽기 전용 트랜잭션 안에서 work를 실행하고 결과를 돌려준다 (트랜잭션이 끝나면 커넥션을 바로 반납)
     // @Transactional을 붙인 private 메서드로는 안 된다: 같은 클래스 안의 호출은 프록시를 거치지 않아 트랜잭션이 열리지 않는다.
     private <T> T readOnly(Supplier<T> work) {
+        return readOnly(TransactionDefinition.ISOLATION_DEFAULT, work);
+    }
+
+    // 격리 수준을 정해서 읽기 전용 트랜잭션 실행 (부품 상세는 REPEATABLE_READ)
+    private <T> T readOnly(int isolationLevel, Supplier<T> work) {
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setReadOnly(true);
+        template.setIsolationLevel(isolationLevel);
         return template.execute(status -> work.get());
     }
 
@@ -215,6 +265,11 @@ public class StockService {
 
     // 재고 행을 찾는 키 (창고 코드 + 부품 코드)
     private record StockKey(String warehouseCode, String sku) {
+    }
+
+    // 부품 상세에 필요한 DB 조회 결과 (한 트랜잭션에서 같은 시점으로 읽은 값)
+    private record DetailSnapshot(List<Stock> stocks, List<StockMovement> movements,
+                                  Map<String, String> warehouseNameByCode) {
     }
 
     // KPI에 필요한 DB 조회 결과

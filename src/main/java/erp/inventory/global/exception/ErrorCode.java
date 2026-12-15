@@ -26,6 +26,7 @@ public enum ErrorCode {
     WAREHOUSE_IN_USE(HttpStatus.CONFLICT, "활성 지점 창고에 공급 중인 창고는 비활성화할 수 없습니다."),
 
     // 재고
+    STOCK_NOT_FOUND(HttpStatus.NOT_FOUND, "재고를 찾을 수 없습니다."),
     INVALID_INBOUND_WAREHOUSE(HttpStatus.BAD_REQUEST, "입고 창고는 활성 상태의 본사 창고여야 합니다."),
     INVALID_OUTBOUND_WAREHOUSE(HttpStatus.BAD_REQUEST, "출고 창고는 활성 상태의 본사 창고여야 합니다."),
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "가용 재고가 부족합니다."),

@@ -4,6 +4,7 @@ import erp.inventory.global.response.ApiResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -29,7 +30,9 @@ public class GlobalExceptionHandler {
     // 요청 본문(JSON) 문제는 모두 400 INVALID_INPUT_VALUE로 처리
     // - MethodArgumentNotValidException: @Valid 검증 실패 (예: name이 공백)
     // - HttpMessageNotReadableException: JSON을 읽을 수 없음 (예: type에 "XX", JSON 문법 오류)
-    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
+    // - MissingServletRequestParameterException: 필수 쿼리 파라미터가 없음 (예: 부품 상세에 sku 없음)
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
+            MissingServletRequestParameterException.class})
     public ResponseEntity<ApiResponse<Void>> handleInvalidInput(Exception e) {
         return toResponse(ErrorCode.INVALID_INPUT_VALUE);
     }

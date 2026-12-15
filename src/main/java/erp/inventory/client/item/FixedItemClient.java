@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Optional;
 
 /*
  * local 프로필용 고정 부품 데이터. 내 PC에는 Item 서비스가 없으므로 Item의 시드 데이터(master.sql)와 같은 값을 돌려준다.
@@ -61,6 +62,11 @@ public class FixedItemClient implements ItemClient {
     @Override
     public List<ItemInfo> findAll() {
         return ITEMS;
+    }
+
+    @Override
+    public Optional<ItemInfo> findBySku(String sku) {
+        return ITEMS.stream().filter(item -> item.sku().equals(sku)).findFirst();
     }
 
     private static ItemInfo item(String sku, String name, String category, boolean active) {
