@@ -12,12 +12,14 @@ import erp.inventory.stock.application.dto.StockResponse;
 import erp.inventory.stock.application.dto.StockSearchRequest;
 import erp.inventory.stock.application.dto.StockSort;
 import erp.inventory.stock.application.dto.StockSummaryResponse;
+import erp.inventory.stock.application.dto.ItemStockResponse;
 import erp.inventory.stock.domain.LastAdjustment;
 import erp.inventory.stock.domain.MovementType;
 import erp.inventory.stock.domain.Stock;
 import erp.inventory.stock.domain.StockMovementRepository;
 import erp.inventory.stock.domain.StockRepository;
 import erp.inventory.stock.domain.StockStatus;
+import erp.inventory.stock.domain.StockMovement;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
 import lombok.RequiredArgsConstructor;
@@ -68,8 +70,7 @@ public class StockService {
         // 3. 화면에 함께 보여줄 정보: 부품명(Item), 창고명, 최근 조정일
         Map<String, String> itemNameBySku = itemClient.findAll().stream()
                 .collect(Collectors.toMap(ItemInfo::sku, ItemInfo::name, (first, second) -> first));
-        Map<String, String> warehouseNameByCode = warehouseRepository.findAll().stream()
-                .collect(Collectors.toMap(Warehouse::getCode, Warehouse::getName));
+        Map<String, String> warehouseNameByCode = warehouseNames();
         Map<StockKey, Instant> lastAdjustedAtByKey = stockMovementRepository
                 .findLastAdjustments(MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO).stream()
                 .collect(Collectors.toMap(
@@ -125,6 +126,39 @@ public class StockService {
                 MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, warehouseCode);
 
         return new StockSummaryResponse(totalSkuCount, lowStockCount, outOfStockCount, recentAdjustmentCount);
+    }
+
+    // S3. 부품 상세 (재고 조회 화면의 행 클릭 우측 패널)
+    // 조회 범위(HQ 전사, 지점 자기 창고) 안에 그 부품의 재고가 없으면 404
+    // -> 지점 사용자가 다른 지점에만 있는 부품을 주소로 직접 요청해도 "없음"으로 보인다 (존재 사실을 숨긴다)
+    public ItemStockResponse getItemStocks(AuthUser loginUser, String sku) {
+        // 1. 범위 안의 창고별 재고 (창고 코드 순)
+        List<String> warehouseCodes = resolveWarehouseCodes(loginUser, List.of());
+        List<Stock> stocks = stockRepository.findAllBySkuOrderByWarehouseCodeAsc(sku).stream()
+                .filter(stock -> warehouseCodes.isEmpty() || warehouseCodes.contains(stock.getWarehouseCode()))
+                .toList();
+        if (stocks.isEmpty()) {
+            throw new BusinessException(ErrorCode.STOCK_NOT_FOUND);
+        }
+
+        // 2. 부품 정보 (Item). 목록에 없으면 null -> 이름, 분류 null, 비활성으로 응답
+        ItemInfo item = itemClient.findAll().stream()
+                .filter(info -> info.sku().equals(sku))
+                .findFirst()
+                .orElse(null);
+
+        // 3. 최근 이동 5건: 위에서 찾은 창고들의 이력만 (이력은 재고 행이 있는 창고에만 생긴다)
+        List<String> stockWarehouseCodes = stocks.stream().map(Stock::getWarehouseCode).toList();
+        List<StockMovement> movements = stockMovementRepository
+                .findTop5BySkuAndWarehouseCodeInOrderByCreatedAtDescIdDesc(sku, stockWarehouseCodes);
+
+        return ItemStockResponse.of(sku, item, stocks, warehouseNames(), movements);
+    }
+
+    // 창고 코드 -> 창고명
+    private Map<String, String> warehouseNames() {
+        return warehouseRepository.findAll().stream()
+                .collect(Collectors.toMap(Warehouse::getCode, Warehouse::getName));
     }
 
     // 창고 목록의 재고 행 (빈 목록 = 전체 창고)

@@ -15,6 +15,9 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     // WHERE warehouse_code IN (...) : 재고 목록(S1)에서 조회할 창고들의 재고
     List<Stock> findAllByWarehouseCodeIn(Collection<String> warehouseCodes);
 
+    // WHERE sku = ? ORDER BY warehouse_code : 부품 상세(S3)의 창고별 재고
+    List<Stock> findAllBySkuOrderByWarehouseCodeAsc(String sku);
+
     // 재고 행이 없으면 0으로 만들고, 이미 있으면 아무것도 하지 않는다.
     // 처음 입고되는 부품은 잠글 행이 없으므로, 락을 걸기 전에 "행이 반드시 있도록" 보장하는 용도.
     // 동시에 두 요청이 같은 행을 만들려 해도 UNIQUE(warehouse_code, sku) 덕분에 하나만 생긴다.
