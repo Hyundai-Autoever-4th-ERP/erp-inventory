@@ -30,13 +30,20 @@ public class StockController {
 
     // S1. 전사 재고 목록: GET /api/inventory/stocks
     @Operation(summary = "재고 목록 조회",
-               description = "창고, 부품 코드, 상태로 필터링한다. HQ는 전체, 지점 사용자는 자기 창고만 조회한다. "
-                             + "정렬: 창고 코드, 부품 코드 오름차순")
+            description = """
+                       재고 조회 화면의 테이블. 통합 검색(부품명, 부품 코드), 창고(여러 개), 상태로 필터링하고 정렬한다.
+                       HQ는 전체, 지점 사용자는 자기 창고만 조회한다.
+                       - 부품명은 Item 서비스에서 가져온다 (Item에 없는 sku면 itemName null)
+                       - 정렬 기본값: 부품명 오름차순. 같은 값이면 부품 코드, 창고 코드 순
+                       - 최근 조정일: 조정(ADJUST) 이력의 가장 최근 시각 (초기 재고 등록 제외, 없으면 null)
+                       """)
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공"),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "검색 조건 오류: page < 0, size 범위 밖, page * size > 2147483647, 없는 status(INVALID_INPUT_VALUE)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "검색 조건 오류: keyword 50자 초과, page < 0, size 범위 밖, page * size > 2147483647, "
+                    + "없는 status, sort, direction(INVALID_INPUT_VALUE)", content = @Content),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "토큰 없음/형식 오류(UNAUTHORIZED)", content = @Content),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "지점 사용자가 다른 창고를 요청(FORBIDDEN)", content = @Content)
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "지점 사용자가 다른 창고를 요청(FORBIDDEN)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "Item 서비스 장애로 부품명을 가져올 수 없음(ITEM_SERVICE_UNAVAILABLE)", content = @Content)
     })
     @GetMapping
     public ApiResponse<PageResponse<StockResponse>> getStocks(

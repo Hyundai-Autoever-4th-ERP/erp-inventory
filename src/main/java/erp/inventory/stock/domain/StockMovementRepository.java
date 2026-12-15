@@ -1,6 +1,8 @@
 package erp.inventory.stock.domain;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 
@@ -9,4 +11,15 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, Lo
     // 같은 처리 번호의 이력 조회 (중복 요청이면 재고는 건드리지 않고 이 이력으로 기존 결과를 만든다)
     // WHERE reference_no = ? AND movement_type = ? ORDER BY sku
     List<StockMovement> findAllByReferenceNoAndMovementTypeOrderBySkuAsc(String referenceNo, MovementType movementType);
+
+    // 창고 x 부품별 가장 최근 조정 시각 (재고 목록의 "최근 조정일")
+    // excludedReferenceNo: 이 번호의 이력은 빼고 계산한다 (초기 재고 시드는 사람이 한 조정이 아니므로)
+    @Query("""
+            select m.sku as sku, m.warehouseCode as warehouseCode, max(m.createdAt) as lastAdjustedAt
+            from StockMovement m
+            where m.movementType = :movementType and m.referenceNo <> :excludedReferenceNo
+            group by m.sku, m.warehouseCode
+            """)
+    List<LastAdjustment> findLastAdjustments(@Param("movementType") MovementType movementType,
+                                             @Param("excludedReferenceNo") String excludedReferenceNo);
 }

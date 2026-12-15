@@ -28,4 +28,15 @@ public record PageResponse<T>(
         return new PageResponse<>(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages());
     }
+
+    // 메모리에 있는 전체 목록 -> 한 페이지 (정렬을 DB가 아니라 메모리에서 하는 경우. 예: 재고 목록 S1)
+    // 범위를 넘는 페이지는 빈 목록 (전체 개수와 페이지 수는 그대로 알려준다)
+    public static <T> PageResponse<T> of(List<T> all, int page, int size) {
+        long from = (long) page * size;  // long: int끼리 곱하면 넘칠 수 있다
+        List<T> content = (from >= all.size())
+                ? List.of()
+                : List.copyOf(all.subList((int) from, (int) Math.min(from + size, all.size())));
+        int totalPages = (all.size() + size - 1) / size;  // 올림 나눗셈 (예: 45건, 20개씩 -> 3페이지)
+        return new PageResponse<>(content, page, size, all.size(), totalPages);
+    }
 }
