@@ -23,7 +23,8 @@ import erp.inventory.warehouse.domain.WarehouseRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -33,14 +34,19 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /*
  * 재고 조회 서비스.
+ *
+ * 트랜잭션: 클래스에 @Transactional을 붙이지 않는다.
+ *   Item 호출(다른 서비스 HTTP, 최대 연결 3초 + 응답 5초)을 트랜잭션 안에서 하면 응답을 기다리는 내내 DB 커넥션을 잡고 있다.
+ *   -> Item이 느려지면 커넥션 풀이 바닥나 Item과 상관없는 다른 요청까지 커넥션을 기다린다.
+ *   그래서 Item은 트랜잭션 밖에서 먼저 부르고, DB 조회만 짧은 읽기 트랜잭션(readOnly)으로 묶는다.
  */
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class StockService {
 
     // demo.sql 초기 재고 시드 이력의 처리 번호. 사람이 한 조정이 아니므로 "최근 조정일"에서 뺀다
@@ -53,6 +59,7 @@ public class StockService {
     private final StockMovementRepository stockMovementRepository;
     private final WarehouseRepository warehouseRepository;
     private final ItemClient itemClient;
+    private final PlatformTransactionManager transactionManager;
 
     // S1. 재고 목록 (통합 검색, 창고, 상태, 정렬, 페이지)
     // 부품명은 Item 서비스에 있어서 DB에서 이름으로 검색, 정렬할 수 없다.
@@ -62,26 +69,26 @@ public class StockService {
         // 1. 조회할 창고 (지점 사용자는 자기 창고로 고정. 빈 목록 = 전체)
         List<String> warehouseCodes = resolveWarehouseCodes(loginUser, request.warehouseCodes());
 
-        // 2. 그 창고들의 재고 행
-        List<Stock> stocks = findStocks(warehouseCodes);
-
-        // 3. 화면에 함께 보여줄 정보: 부품명(Item), 창고명, 최근 조정일
+        // 2. 부품명 (Item 서비스). 트랜잭션 밖 -> 응답을 기다리는 동안 DB 커넥션을 잡지 않는다
         Map<String, String> itemNameBySku = itemClient.findAll().stream()
                 .collect(Collectors.toMap(ItemInfo::sku, ItemInfo::name, (first, second) -> first));
-        Map<String, String> warehouseNameByCode = warehouseRepository.findAll().stream()
-                .collect(Collectors.toMap(Warehouse::getCode, Warehouse::getName));
-        Map<StockKey, Instant> lastAdjustedAtByKey = stockMovementRepository
-                .findLastAdjustments(MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO).stream()
-                .collect(Collectors.toMap(
-                        adjustment -> new StockKey(adjustment.getWarehouseCode(), adjustment.getSku()),
-                        LastAdjustment::getLastAdjustedAt));
 
-        // 4. 응답 행으로 변환 -> 검색어, 상태 필터 -> 정렬
-        List<StockResponse> rows = stocks.stream()
+        // 3. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 창고명, 최근 조정일
+        StockSnapshot snapshot = readOnly(() -> new StockSnapshot(
+                findStocks(warehouseCodes),
+                warehouseRepository.findAll().stream()
+                        .collect(Collectors.toMap(Warehouse::getCode, Warehouse::getName)),
+                stockMovementRepository.findLastAdjustments(MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO).stream()
+                        .collect(Collectors.toMap(
+                                adjustment -> new StockKey(adjustment.getWarehouseCode(), adjustment.getSku()),
+                                LastAdjustment::getLastAdjustedAt))));
+
+        // 4. 응답 행으로 변환 -> 검색어, 상태 필터 -> 정렬 (트랜잭션이 끝난 뒤 메모리에서)
+        List<StockResponse> rows = snapshot.stocks().stream()
                 .map(stock -> StockResponse.of(stock,
                         itemNameBySku.get(stock.getSku()),
-                        warehouseNameByCode.get(stock.getWarehouseCode()),
-                        lastAdjustedAtByKey.get(new StockKey(stock.getWarehouseCode(), stock.getSku()))))
+                        snapshot.warehouseNameByCode().get(stock.getWarehouseCode()),
+                        snapshot.lastAdjustedAtByKey().get(new StockKey(stock.getWarehouseCode(), stock.getSku()))))
                 .filter(row -> matchesKeyword(row, request.keyword()))
                 .filter(row -> request.status() == null || row.status() == request.status())
                 .sorted(comparator(request.sort(), request.direction()))
@@ -94,40 +101,48 @@ public class StockService {
     // 재고 KPI (화면 상단 카드 4개). 검색 조건 없이 화면에 들어올 때 한 번 호출한다.
     // 범위: HQ는 전사, 지점은 자기 창고 (S1 목록과 같은 소속 격리 규칙)
     // 부족, 재고 없음은 재고 행 수로 센다 -> 카드를 눌러 목록을 상태로 필터링하면 같은 건수가 나온다
+    // 트랜잭션: 목록과 같이 Item은 트랜잭션 밖, DB 조회(재고 행, 조정 건수)만 짧은 읽기 트랜잭션
     public StockSummaryResponse getSummary(AuthUser loginUser) {
         // 1. 범위: 요청 창고 없이 격리 규칙만 적용 -> HQ는 빈 목록(전체), 지점은 [자기 창고]
         List<String> warehouseCodes = resolveWarehouseCodes(loginUser, List.of());
-        List<Stock> stocks = findStocks(warehouseCodes);
 
-        // 2. 총 SKU: 범위 안 재고 행의 부품 중 Item에서 활성인 부품 (여러 창고에 있어도 1개)
+        // 2. 활성 부품 (Item 서비스). 트랜잭션 밖 -> 응답을 기다리는 동안 DB 커넥션을 잡지 않는다
         Set<String> activeSkus = itemClient.findAll().stream()
                 .filter(ItemInfo::active)
                 .map(ItemInfo::sku)
                 .collect(Collectors.toSet());
-        long totalSkuCount = stocks.stream()
-                .map(Stock::getSku)
-                .filter(activeSkus::contains)
-                .distinct()
-                .count();
 
-        // 3. 부족, 재고 없음: 목록과 같은 상태 계산(Stock.getStatus)으로 센다
-        long lowStockCount = countByStatus(stocks, StockStatus.WARN);
-        long outOfStockCount = countByStatus(stocks, StockStatus.GONE);
-
-        // 4. 최근 7일 조정: 한국 시간으로 6일 전 0시부터 지금까지 (오늘 포함 7일). 초기 재고 등록은 제외
-        Instant from = LocalDate.now(TimeZones.KST)
+        // 3. 최근 7일 기간: 조회 시각(now)을 한 번만 구해서 시작과 끝을 모두 그 시각 기준으로 정한다
+        //    시작 = now의 한국 날짜에서 6일 전 0시 (오늘 포함 7일), 끝 = now (미래 시각의 이력은 세지 않는다)
+        Instant now = Instant.now();
+        Instant from = now.atZone(TimeZones.KST).toLocalDate()
                 .minusDays(RECENT_ADJUSTMENT_DAYS - 1)
                 .atStartOfDay(TimeZones.KST)
                 .toInstant();
         // 범위는 "전체" 또는 "지점 창고 1개"뿐이다 -> 전체면 null(창고 조건 없음)
         String warehouseCode = warehouseCodes.isEmpty() ? null : warehouseCodes.getFirst();
-        long recentAdjustmentCount = stockMovementRepository.countSince(
-                MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, warehouseCode);
 
-        return new StockSummaryResponse(totalSkuCount, lowStockCount, outOfStockCount, recentAdjustmentCount);
+        // 4. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 최근 7일 조정 건수 (초기 재고 등록 제외)
+        SummarySnapshot snapshot = readOnly(() -> new SummarySnapshot(
+                findStocks(warehouseCodes),
+                stockMovementRepository.countBetween(
+                        MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, now, warehouseCode)));
+
+        // 5. 카드 값 계산 (트랜잭션이 끝난 뒤 메모리에서)
+        //    총 SKU: 범위 안 재고 행의 부품 중 Item에서 활성인 부품 (여러 창고에 있어도 1개)
+        long totalSkuCount = snapshot.stocks().stream()
+                .map(Stock::getSku)
+                .filter(activeSkus::contains)
+                .distinct()
+                .count();
+        //    부족, 재고 없음: 목록과 같은 상태 계산(Stock.getStatus)으로 센다
+        long lowStockCount = countByStatus(snapshot.stocks(), StockStatus.WARN);
+        long outOfStockCount = countByStatus(snapshot.stocks(), StockStatus.GONE);
+
+        return new StockSummaryResponse(totalSkuCount, lowStockCount, outOfStockCount, snapshot.recentAdjustmentCount());
     }
 
-    // 창고 목록의 재고 행 (빈 목록 = 전체 창고)
+    // 창고 목록의 재고 행 (빈 목록 = 전체 창고). 트랜잭션 안에서 부른다
     private List<Stock> findStocks(List<String> warehouseCodes) {
         return warehouseCodes.isEmpty()
                 ? stockRepository.findAll()
@@ -136,6 +151,14 @@ public class StockService {
 
     private static long countByStatus(List<Stock> stocks, StockStatus status) {
         return stocks.stream().filter(stock -> stock.getStatus() == status).count();
+    }
+
+    // 읽기 전용 트랜잭션 안에서 work를 실행하고 결과를 돌려준다 (트랜잭션이 끝나면 커넥션을 바로 반납)
+    // @Transactional을 붙인 private 메서드로는 안 된다: 같은 클래스 안의 호출은 프록시를 거치지 않아 트랜잭션이 열리지 않는다.
+    private <T> T readOnly(Supplier<T> work) {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setReadOnly(true);
+        return template.execute(status -> work.get());
     }
 
     // 소속 격리: HQ(ADMIN, HQ_MANAGER, HQ_STAFF)는 요청한 창고들(없으면 전체),
@@ -192,5 +215,15 @@ public class StockService {
 
     // 재고 행을 찾는 키 (창고 코드 + 부품 코드)
     private record StockKey(String warehouseCode, String sku) {
+    }
+
+    // KPI에 필요한 DB 조회 결과
+    private record SummarySnapshot(List<Stock> stocks, long recentAdjustmentCount) {
+    }
+
+    // 재고 목록에 필요한 DB 조회 결과 (한 트랜잭션에서 읽은 값을 묶어서 밖으로 꺼낸다)
+    private record StockSnapshot(List<Stock> stocks,
+                                 Map<String, String> warehouseNameByCode,
+                                 Map<StockKey, Instant> lastAdjustedAtByKey) {
     }
 }

@@ -122,6 +122,40 @@ class InboundControllerTest {
         assertThat(inboundMovementCount("GR-TEST-005")).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("창고 없이 기록된 번호(배포 전환 중 구버전이 처리)는 입고 이력의 창고로 비교한다: 같은 요청 200, 다른 창고 409")
+    void receiveAgainForReceiptWithoutWarehouse() throws Exception {
+        // 구버전 입고 흉내: inbound_receipts에는 번호와 시각만(창고 없음), INBOUND 이력에는 창고와 수량
+        // (구버전이 재고도 늘렸지만, 이 테스트는 재고가 "다시" 늘지 않는지만 보면 되므로 재고는 건드리지 않는다)
+        insertReceiptWithoutWarehouse("GR-OLD-001");
+        insertInboundMovement("GR-OLD-001", "WH-HQ-001", "OIL-FLT-001", 5);
+        int before = currentStock("WH-HQ-001", "OIL-FLT-001");
+
+        // 같은 번호, 창고, 품번, 수량 -> 이미 처리된 입고의 재시도 (200, 재고 그대로)
+        receive(body("GR-OLD-001", "WH-HQ-001", "OIL-FLT-001", 5))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.warehouseCode").value("WH-HQ-001"))
+                .andExpect(jsonPath("$.data.items[0].quantity").value(5));
+
+        // 창고가 다르면 409
+        receive(body("GR-OLD-001", "WH-HQ-002", "OIL-FLT-001", 5))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("REFERENCE_NO_CONFLICT"));
+
+        assertThat(currentStock("WH-HQ-001", "OIL-FLT-001")).isEqualTo(before);  // 다시 반영되지 않음
+        assertThat(inboundMovementCount("GR-OLD-001")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("창고 없이 기록됐고 입고 이력도 없는 번호는 창고를 알 수 없으므로 409 REFERENCE_NO_CONFLICT")
+    void receiveAgainForReceiptWithoutWarehouseAndMovements() throws Exception {
+        insertReceiptWithoutWarehouse("GR-OLD-002");
+
+        receive(body("GR-OLD-002", "WH-HQ-001", "OIL-FLT-001", 5))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("REFERENCE_NO_CONFLICT"));
+        assertThat(inboundMovementCount("GR-OLD-002")).isZero();
+    }
 
     @Test
     @DisplayName("요청 값이 잘못되면 400 INVALID_INPUT_VALUE")
@@ -141,6 +175,11 @@ class InboundControllerTest {
                 body("GR-TEST-003", "WH-HQ-001", " ", 1),
                 // 수량 0
                 body("GR-TEST-003", "WH-HQ-001", "OIL-FLT-001", 0),
+                // 수량이 소수 (정수로 바꾸지 않고 거절)
+                """
+                {"referenceNo": "GR-TEST-003", "warehouseCode": "WH-HQ-001", "performedBy": "HQ001",
+                 "items": [{"sku": "OIL-FLT-001", "quantity": 1.5}]}
+                """,
                 // 같은 sku 중복
                 """
                 {"referenceNo": "GR-TEST-003", "warehouseCode": "WH-HQ-001", "performedBy": "HQ001",
@@ -197,6 +236,18 @@ class InboundControllerTest {
         return jdbcTemplate.queryForObject(
                 "SELECT current_stock FROM stocks WHERE warehouse_code = ? AND sku = ?",
                 Integer.class, warehouseCode, sku);
+    }
+
+    // 구버전이 저장하던 처리 기록: warehouse_code 없이 번호와 시각만
+    private void insertReceiptWithoutWarehouse(String referenceNo) {
+        jdbcTemplate.update("INSERT INTO inbound_receipts (reference_no, created_at) VALUES (?, now())", referenceNo);
+    }
+
+    private void insertInboundMovement(String referenceNo, String warehouseCode, String sku, int quantity) {
+        jdbcTemplate.update("""
+                INSERT INTO stock_movements (sku, warehouse_code, quantity_change, movement_type, reference_no, performed_by, created_at)
+                VALUES (?, ?, ?, 'INBOUND', ?, 'HQ001', now())
+                """, sku, warehouseCode, quantity, referenceNo);
     }
 
     private int inboundMovementCount(String referenceNo) {
