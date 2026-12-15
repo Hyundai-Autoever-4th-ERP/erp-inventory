@@ -238,6 +238,27 @@ class BranchInboundControllerTest {
     }
 
     @Test
+    @DisplayName("소수 수량(-0.5, 1.9, 2.0)은 정수로 바꾸지 않고 400으로 거절하며, 입고 번호도 남지 않아 같은 번호로 정수 수량을 보내면 201")
+    void decimalQuantityRejected() throws Exception {
+        ship("SO-I6-012", 2, 0);
+
+        for (String decimal : new String[]{"-0.5", "1.9", "2.0"}) {
+            receive("SO-I6-012", BRANCH, "[{\"sku\": \"TEST-PART-A\", \"receivedQuantity\": %s}]".formatted(decimal))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
+        }
+        // JSON을 읽는 단계에서 거절되어 서비스까지 가지 않는다 -> 입고 번호 선점(inbound_receipts)도, 이력도 없다
+        assertThat(receiptCount("SO-I6-012")).isZero();
+        assertThat(inboundMovementCount("SO-I6-012")).isZero();
+
+        // 같은 번호로 정수 수량을 보내면 처음 입고로 처리된다
+        receive("SO-I6-012", BRANCH, items(2, null))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.items[0].receivedQuantity").value(2));
+        assertThat(currentStock(BRANCH, "TEST-PART-A")).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("모든 품목을 0개 받은 번호로 다시 요청하면 같은 지점은 200, 다른 지점은 409 (입고 이력이 없어도 받은 창고로 비교)")
     void receiveAllZeroAgain() throws Exception {
         ship("SO-I6-010", 2, 0);
@@ -337,6 +358,12 @@ class BranchInboundControllerTest {
         return jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM stocks WHERE warehouse_code = ? AND sku = ?",
                 Integer.class, warehouseCode, sku);
+    }
+
+    private int receiptCount(String referenceNo) {
+        entityManager.flush();
+        return jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM inbound_receipts WHERE reference_no = ?", Integer.class, referenceNo);
     }
 
     private int inboundMovementCount(String referenceNo) {

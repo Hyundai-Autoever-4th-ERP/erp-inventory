@@ -175,6 +175,11 @@ class InboundControllerTest {
                 body("GR-TEST-003", "WH-HQ-001", " ", 1),
                 // 수량 0
                 body("GR-TEST-003", "WH-HQ-001", "OIL-FLT-001", 0),
+                // 수량이 소수 (정수로 바꾸지 않고 거절)
+                """
+                {"referenceNo": "GR-TEST-003", "warehouseCode": "WH-HQ-001", "performedBy": "HQ001",
+                 "items": [{"sku": "OIL-FLT-001", "quantity": 1.5}]}
+                """,
                 // 같은 sku 중복
                 """
                 {"referenceNo": "GR-TEST-003", "warehouseCode": "WH-HQ-001", "performedBy": "HQ001",
