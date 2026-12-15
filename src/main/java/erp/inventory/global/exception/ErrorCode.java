@@ -31,6 +31,11 @@ public enum ErrorCode {
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "가용 재고가 부족합니다."),
     REFERENCE_NO_CONFLICT(HttpStatus.CONFLICT, "이미 다른 내용으로 처리된 번호입니다."),
 
+    // 지점 입고
+    OUTBOUND_NOT_FOUND(HttpStatus.NOT_FOUND, "출고 기록을 찾을 수 없습니다."),
+    INVALID_RECEIVING_WAREHOUSE(HttpStatus.BAD_REQUEST, "받는 창고는 출고 창고에서 공급받는 활성 상태의 지점 창고여야 합니다."),
+    INVALID_RECEIVED_ITEMS(HttpStatus.BAD_REQUEST, "수령 품목은 출고된 품목과 같아야 하고, 수령 수량은 출고 수량 이하여야 합니다."),
+
     // 재고 예약
     RESERVATION_NOT_FOUND(HttpStatus.NOT_FOUND, "예약을 찾을 수 없습니다."),
     INVALID_RESERVATION_STATUS(HttpStatus.CONFLICT, "확정된 예약은 해제할 수 없고, 해제된 예약은 확정할 수 없습니다."),

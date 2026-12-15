@@ -33,10 +33,23 @@ CREATE TABLE IF NOT EXISTS stock_movements (
 -- 입고 번호(referenceNo)당 한 행. "한 입고 번호는 한 번만 처리한다"를 DB가 보장한다.
 -- 같은 번호의 요청이 동시에 INSERT하면, 뒤 요청은 앞 요청의 트랜잭션이 끝날 때까지 기다린다.
 --   앞 요청 커밋 -> 뒤 요청은 충돌(이미 처리됨) / 앞 요청 롤백 -> 뒤 요청이 이어서 처리
+-- warehouse_code: 받은 창고. 재요청 때 처음 요청과 창고가 같은지 이 값으로 비교한다.
+--   I6에서 모든 품목을 0개 받으면 입고 이력이 없으므로, 이력이 아니라 여기에 남겨야 비교할 수 있다.
 CREATE TABLE IF NOT EXISTS inbound_receipts (
     reference_no TEXT PRIMARY KEY,
+    warehouse_code TEXT,
     created_at TIMESTAMPTZ NOT NULL
 );
+
+-- 이미 만들어진 DB(컬럼 추가 전)용: 컬럼을 추가하고, 기존 번호는 입고 이력의 창고로 채운다.
+-- 입고 이력이 없는 기존 번호(모든 품목 0개 수령)는 알 수 없으므로 NULL로 남는다 -> 재요청하면 409
+ALTER TABLE inbound_receipts ADD COLUMN IF NOT EXISTS warehouse_code TEXT;
+UPDATE inbound_receipts receipt
+SET warehouse_code = movement.warehouse_code
+FROM stock_movements movement
+WHERE receipt.warehouse_code IS NULL
+  AND movement.reference_no = receipt.reference_no
+  AND movement.movement_type = 'INBOUND';
 
 -- ===== 출고 처리 기록 =====
 -- 출고 번호(referenceNo, 예: 판매 주문 번호)당 한 행. inbound_receipts와 같은 원리로 한 번만 출고한다.
