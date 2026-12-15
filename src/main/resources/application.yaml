@@ -17,5 +17,9 @@ spring:
     hibernate:
       ddl-auto: validate
 
+# 부품(Item) 서비스 주소. 개발 서버는 Docker 서비스명으로 직접 호출한다 (Item이 erp-inventory의 직접 호출을 허용)
+item:
+  base-url: ${ITEM_SERVICE_URL:http://erp-item:8082}
+
 server:
   port: ${SERVER_PORT:8083}
