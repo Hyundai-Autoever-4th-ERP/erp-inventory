@@ -1,0 +1,125 @@
+package erp.inventory.stock.application;
+
+import erp.inventory.client.item.ItemClient;
+import erp.inventory.client.item.ItemInfo;
+import erp.inventory.global.auth.AuthUser;
+import erp.inventory.global.exception.BusinessException;
+import erp.inventory.global.exception.ErrorCode;
+import erp.inventory.global.time.TimeZones;
+import erp.inventory.stock.application.dto.AdjustmentRequest;
+import erp.inventory.stock.application.dto.AdjustmentResponse;
+import erp.inventory.stock.domain.Stock;
+import erp.inventory.stock.domain.StockMovement;
+import erp.inventory.stock.domain.StockMovementRepository;
+import erp.inventory.stock.domain.StockRepository;
+import erp.inventory.warehouse.domain.Warehouse;
+import erp.inventory.warehouse.domain.WarehouseRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+/*
+ * 재고 직접 추가, 조정 서비스 (A1). 입출고 외의 보정: 입고 누락, 파손, 실사 보정, 반품 등.
+ *
+ * 트랜잭션: Item 확인(외부 호출)은 트랜잭션 밖에서 먼저 하고, DB 변경만 짧은 트랜잭션으로 묶는다.
+ *   (재고 조회 리뷰에서 고친 것과 같은 이유: Item 응답을 기다리는 동안 DB 커넥션과 재고 행 락을 잡지 않는다)
+ *   그래서 메서드에 @Transactional을 붙이지 않고 TransactionTemplate으로 범위를 정한다.
+ *   TransactionTemplate은 스프링 부트가 기본으로 만들어 둔 빈(쓰기 가능)을 주입받는다.
+ */
+@Slf4j  // log 필드를 만들어 준다 (조정마다 한 줄 남겨 단시간 반복 조정을 추적)
+@Service
+@RequiredArgsConstructor
+public class AdjustmentService {
+
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    private final ItemClient itemClient;
+    private final WarehouseRepository warehouseRepository;
+    private final StockRepository stockRepository;
+    private final StockMovementRepository stockMovementRepository;
+    private final TransactionTemplate transactionTemplate;
+
+    // A1. 재고 직접 추가, 조정: 현재고 변경 + ADJUST 이력(조정 번호, 사유, 메모, 처리자)
+    public AdjustmentResponse adjust(AuthUser loginUser, AdjustmentRequest request) {
+        // 1. 부품 확인 (Item, 트랜잭션 밖): 등록된 활성 부품만 (화면 드롭다운도 활성 부품만 보여준다)
+        ItemInfo item = itemClient.findBySku(request.sku()).orElse(null);
+        if (item == null || !item.active()) {
+            throw new BusinessException(ErrorCode.INVALID_ADJUSTMENT_ITEM);
+        }
+
+        // 2. DB 변경만 트랜잭션으로 (중간에 예외가 나면 재고 행 생성까지 모두 롤백)
+        AdjustmentResponse response = transactionTemplate.execute(status -> adjustStock(loginUser, request));
+
+        // 3. 기록 (화면 안내서: 같은 사용자의 단시간 반복 조정은 막지 않고 백엔드 로그로 남긴다)
+        log.info("재고 조정 adjustmentNo={} by={} warehouse={} sku={} type={} change={} ({} -> {}) reason={}",
+                response.adjustmentNo(), response.performedBy(), response.warehouseCode(), response.sku(),
+                response.type(), response.quantityChange(), response.previousStock(), response.currentStock(),
+                response.reason());
+        return response;
+    }
+
+    private AdjustmentResponse adjustStock(AuthUser loginUser, AdjustmentRequest request) {
+        String warehouseCode = request.warehouseCode();
+        String sku = request.sku();
+
+        // 1. 창고 검사 + 공유 락: 존재하는 활성 창고만 (본사, 지점 모두. 본문의 참조값 오류이므로 400)
+        //    조정이 끝날 때까지 창고 비활성화(FOR UPDATE)는 기다린다 (입고와 같은 방식)
+        Warehouse warehouse = warehouseRepository.findByCodeForShare(warehouseCode)
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_ADJUSTMENT_WAREHOUSE));
+        if (!warehouse.isActive()) {
+            throw new BusinessException(ErrorCode.INVALID_ADJUSTMENT_WAREHOUSE);
+        }
+
+        // 2. 재고 행 보장 + 비관적 락 (SELECT ... FOR UPDATE)
+        //    없던 부품, 창고 조합은 0으로 만든다 (화면: "현재 재고: 0" -> 신규 추가). 아래에서 실패하면 롤백되어 행도 사라진다.
+        //    락: 동시에 들어온 출고, 예약, 다른 조정과 순서대로 처리된다 (갱신 손실 방지)
+        stockRepository.insertIfAbsent(warehouseCode, sku);
+        Stock stock = stockRepository.findAllForUpdate(warehouseCode, List.of(sku)).getFirst();
+
+        // 3. 동시 수정 충돌: 화면에 보였던 현재 재고와 지금 값이 다르면 그 사이에 누가 바꾼 것 -> 409
+        //    (다른 탭, 다른 사용자의 조정 또는 입출고. 화면은 현재 재고를 다시 보여주고 재시도하게 한다)
+        //    같은 요청이 두 번 와도(버튼 두 번 클릭) 두 번째는 현재고가 이미 바뀌어 409가 된다
+        if (stock.getCurrentStock() != request.expectedCurrentStock()) {
+            throw new BusinessException(ErrorCode.STOCK_CHANGED);
+        }
+
+        // 4. 조정 후 재고 계산 (유형별 수량 의미)
+        int previous = stock.getCurrentStock();
+        long target = switch (request.type()) {
+            case INCREASE -> (long) previous + request.quantity();
+            case DECREASE -> (long) previous - request.quantity();
+            case STOCKTAKE -> request.quantity();  // 실측 최종 수량 그대로
+        };
+
+        // 5. 결과 검사: 음수 불가, 예약 수량보다 적게 만들 수 없다 (예약분은 다른 주문 몫) -> 400
+        //    실사 결과가 지금과 같으면 바꿀 것이 없다 (이력의 변화량은 0일 수 없다) -> 400
+        if (target < stock.getReservedStock()) {  // 예약이 0이면 "음수 불가"와 같다
+            throw new BusinessException(ErrorCode.INVALID_ADJUSTED_STOCK);
+        }
+        if (target == previous) {
+            throw new BusinessException(ErrorCode.NO_STOCK_CHANGE);
+        }
+
+        // 6. 현재고 변경(변경 감지로 커밋 시 UPDATE) + 조정 이력 저장
+        int quantityChange = Math.toIntExact(target - previous);
+        stock.adjust(quantityChange);
+        StockMovement movement = stockMovementRepository.save(StockMovement.adjust(
+                warehouseCode, sku, quantityChange, newAdjustmentNo(),
+                loginUser.employeeId(), request.reason(), request.memo()));
+
+        return AdjustmentResponse.of(request.type(), movement, stock);
+    }
+
+    // 조정 번호: ADJ-한국날짜-무작위 8자리 (예: ADJ-20261215-3F9A1C2B). 이력의 referenceNo로 저장한다.
+    private static String newAdjustmentNo() {
+        String random = UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        return "ADJ-" + LocalDate.now(TimeZones.KST).format(DATE) + "-" + random;
+    }
+}
