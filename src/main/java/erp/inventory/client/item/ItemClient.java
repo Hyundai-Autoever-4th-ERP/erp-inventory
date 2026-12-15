@@ -1,6 +1,7 @@
 package erp.inventory.client.item;
 
 import java.util.List;
+import java.util.Optional;
 
 /*
  * Item 서비스 호출. 서비스 코드는 이 인터페이스만 알고, HTTP 호출 방식은 구현체에 숨긴다.
@@ -11,4 +12,7 @@ public interface ItemClient {
 
     // 등록된 부품 전체 (활성, 비활성 모두). 부품 수가 적어서(약 40개) 한 번에 받는다.
     List<ItemInfo> findAll();
+
+    // 품번 하나 (활성, 비활성 모두). Item에 없으면 빈 Optional. 부품 상세처럼 한 품번만 필요할 때 쓴다
+    Optional<ItemInfo> findBySku(String sku);
 }

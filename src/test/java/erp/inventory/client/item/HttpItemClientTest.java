@@ -113,6 +113,51 @@ class HttpItemClientTest {
         assertUnavailable(client());
     }
 
+    @Test
+    @DisplayName("200이어도 목록에 null 원소가 있거나 필수값(sku, 부품명, 활성 여부)이 빠지면 503 ITEM_SERVICE_UNAVAILABLE")
+    void invalidRows() {
+        String[] invalidItems = {
+                "null",                                                                   // 원소가 null
+                "{\"id\": 1, \"name\": \"오일필터\", \"category\": \"엔진/필터\", \"active\": true}",        // sku 없음
+                "{\"id\": 1, \"sku\": \" \", \"name\": \"오일필터\", \"category\": \"엔진/필터\", \"active\": true}",  // sku 공백
+                "{\"id\": 1, \"sku\": \"OIL-FLT-001\", \"category\": \"엔진/필터\", \"active\": true}",     // 부품명 없음
+                "{\"id\": 1, \"sku\": \"OIL-FLT-001\", \"name\": null, \"category\": \"엔진/필터\", \"active\": true}", // 부품명 null
+                "{\"id\": 1, \"sku\": \"OIL-FLT-001\", \"name\": \"오일필터\", \"category\": \"엔진/필터\"}"        // 활성 여부 없음
+        };
+        for (String invalidItem : invalidItems) {
+            respond(200, page -> itemPage(invalidItem, 1));
+            assertUnavailable(client());
+        }
+    }
+
+    @Test
+    @DisplayName("품번 하나 조회: skus에 그 품번만 넘겨 요청 1번. /, + 도 인코딩하고 active는 보내지 않는다(비활성도 조회)")
+    void findBySku() {
+        respond(200, page -> itemPage("""
+                {"id": 3, "sku": "TEST-A/B+C", "name": "슬래시 부품", "category": "기타", "unit": "EA", "active": false}
+                """, 1));
+
+        assertThat(client().findBySku("TEST-A/B+C"))
+                .contains(new ItemInfo("TEST-A/B+C", "슬래시 부품", "기타", false));
+        assertThat(requests).containsExactly("/api/v1/items?skus=TEST-A%2FB%2BC");  // 페이지를 돌지 않고 1번
+        assertThat(authorizations).containsExactly(TOKEN);
+    }
+
+    @Test
+    @DisplayName("품번 하나 조회: Item에 없으면 빈 Optional, 원소에 필수값이 빠지면 503")
+    void findBySkuEmptyOrInvalid() {
+        respond(200, page -> itemPage("", 1));  // content: []
+        assertThat(client().findBySku("TEST-NONE")).isEmpty();
+
+        respond(200, page -> itemPage("""
+                {"id": 3, "sku": "TEST-A", "category": "기타", "active": true}
+                """, 1));  // 부품명 없음
+        assertThatThrownBy(() -> client().findBySku("TEST-A"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ITEM_SERVICE_UNAVAILABLE);
+    }
+
 
     // ===== 도우미 =====
 

@@ -30,7 +30,7 @@ import java.util.TreeMap;
 /*
  * 재고 예약 서비스 (API I3, I4, I5, Sales -> Inventory).
  *   I3 예약: 판매 주문 승인 시 가용 재고를 잡아 둔다 (reserved_stock +)
- *   I4 확정: 지점 수령 시 출고 반영 (current_stock -, reserved_stock -, OUTBOUND 이력)
+ *   I4 확정: 본사 출고(SHIPPED) 시 출고 반영 (current_stock -, reserved_stock -, OUTBOUND 이력). 지점 도착은 I6
  *   I5 해제: 주문 취소 시 잡아 둔 재고를 놓는다 (reserved_stock -)
  *
  * 락 순서 (입고/출고와 같이 "번호 -> 재고 행(sku 순)"을 지킨다 -> 데드락 없음)
@@ -41,7 +41,7 @@ import java.util.TreeMap;
  * 창고 정책
  *   새 예약(I3)은 활성 본사 창고만 받는다 (즉시 출고와 같은 규칙).
  *   확정(I4)과 해제(I5)는 창고 활성 여부를 보지 않는다. 비활성화 전에 승인된 주문은 끝까지 처리해야 하기 때문이다.
- *   - 확정은 지점이 이미 물건을 받은 뒤 호출된다. 막으면 물건은 나갔는데 현재고에는 남아 장부가 틀어진다.
+ *   - 확정은 본사가 이미 물건을 내보낸 뒤 호출된다. 막으면 물건은 나갔는데 현재고에는 남아 장부가 틀어진다.
  *   - 해제는 잡아 둔 재고를 놓는 것이라 언제든 가능해야 한다.
  */
 @Service

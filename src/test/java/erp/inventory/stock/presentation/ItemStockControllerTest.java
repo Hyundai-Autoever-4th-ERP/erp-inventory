@@ -27,8 +27,11 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -44,6 +47,9 @@ public class ItemStockControllerTest {
     private static final String HQ = "WH-HQ-906";
     private static final String BRANCH = "WH-BR-906";
     private static final String OTHER_BRANCH = "WH-BR-907";
+
+    // Item 등록 규칙상 품번에 /가 들어갈 수 있다 (쉼표만 안 된다)
+    private static final String SLASH_SKU = "TEST-DETAIL/SLASH";
 
     @Autowired
     private WebApplicationContext context;
@@ -63,9 +69,13 @@ public class ItemStockControllerTest {
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(context).build();
 
-        given(itemClient.findAll()).willReturn(List.of(
-                new ItemInfo("TEST-DETAIL-A", "상세 테스트 부품 A", "제동", true),
-                new ItemInfo("TEST-DETAIL-B", "상세 테스트 부품 B", "전장", false)));  // 비활성
+        ItemInfo itemA = new ItemInfo("TEST-DETAIL-A", "상세 테스트 부품 A", "제동", true);
+        ItemInfo itemB = new ItemInfo("TEST-DETAIL-B", "상세 테스트 부품 B", "전장", false);  // 비활성
+        ItemInfo slashItem = new ItemInfo(SLASH_SKU, "슬래시 품번 부품", "기타", true);
+        given(itemClient.findAll()).willReturn(List.of(itemA, itemB, slashItem));  // 재고 목록용
+        given(itemClient.findBySku("TEST-DETAIL-A")).willReturn(Optional.of(itemA));  // 상세용 (그 외 품번은 빈 Optional)
+        given(itemClient.findBySku("TEST-DETAIL-B")).willReturn(Optional.of(itemB));
+        given(itemClient.findBySku(SLASH_SKU)).willReturn(Optional.of(slashItem));
 
         warehouseRepository.save(Warehouse.create(HQ, "상세 테스트 본사", WarehouseType.HQ, "서울", null));
         warehouseRepository.save(Warehouse.create(BRANCH, "상세 테스트 지점", WarehouseType.BRANCH, "서울", HQ));
@@ -102,6 +112,40 @@ public class ItemStockControllerTest {
                 .andExpect(jsonPath("$.data.warehouses[1].safetyStock").value(50))
                 .andExpect(jsonPath("$.data.warehouses[1].status").value("OK"))
                 .andExpect(jsonPath("$.data.recentMovements.length()").value(0));  // 이력 없음 -> 빈 목록
+
+        // Item에는 그 품번 하나만 조회한다 (전체 목록을 받지 않는다)
+        verify(itemClient).findBySku("TEST-DETAIL-A");
+        verify(itemClient, never()).findAll();
+    }
+
+    @Test
+    @DisplayName("/가 들어간 품번도 재고 목록에서 찾고, 그 품번으로 상세까지 조회한다")
+    void skuWithSlash() throws Exception {
+        insertStock(HQ, SLASH_SKU, 8, 0, 2);
+
+        // 1. 재고 목록: 품번 검색으로 찾는다
+        mockMvc.perform(get("/api/inventory/stocks")
+                        .param("keyword", SLASH_SKU)
+                        .header(HttpHeaders.AUTHORIZATION, token(Role.HQ_STAFF, "HQ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].sku").value(SLASH_SKU));
+
+        // 2. 목록의 품번 그대로 상세 조회 (쿼리 파라미터라 /가 경로를 나누지 않는다)
+        getItemStocks(Role.HQ_STAFF, "HQ", SLASH_SKU)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sku").value(SLASH_SKU))
+                .andExpect(jsonPath("$.data.itemName").value("슬래시 품번 부품"))
+                .andExpect(jsonPath("$.data.totalCurrentStock").value(8));
+    }
+
+    @Test
+    @DisplayName("sku 파라미터가 없으면 400 INVALID_INPUT_VALUE")
+    void missingSku() throws Exception {
+        mockMvc.perform(get("/api/inventory/items/stocks")
+                        .header(HttpHeaders.AUTHORIZATION, token(Role.HQ_STAFF, "HQ")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
     }
 
     @Test
@@ -177,7 +221,7 @@ public class ItemStockControllerTest {
     @Test
     @DisplayName("Item 서비스 장애면 503 ITEM_SERVICE_UNAVAILABLE")
     void itemServiceUnavailable() throws Exception {
-        given(itemClient.findAll()).willThrow(new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE));
+        given(itemClient.findBySku("TEST-DETAIL-A")).willThrow(new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE));
 
         getItemStocks(Role.HQ_STAFF, "HQ", "TEST-DETAIL-A")
                 .andExpect(status().isServiceUnavailable())
@@ -187,7 +231,7 @@ public class ItemStockControllerTest {
     @Test
     @DisplayName("토큰이 없으면 401 UNAUTHORIZED")
     void unauthorized() throws Exception {
-        mockMvc.perform(get("/api/inventory/items/TEST-DETAIL-A/stocks"))
+        mockMvc.perform(get("/api/inventory/items/stocks").param("sku", "TEST-DETAIL-A"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
     }
@@ -196,7 +240,8 @@ public class ItemStockControllerTest {
     // ===== 도우미 =====
 
     private ResultActions getItemStocks(Role role, String tenancyCode, String sku) throws Exception {
-        return mockMvc.perform(get("/api/inventory/items/{sku}/stocks", sku)
+        return mockMvc.perform(get("/api/inventory/items/stocks")
+                .param("sku", sku)
                 .header(HttpHeaders.AUTHORIZATION, token(role, tenancyCode)));
     }
 

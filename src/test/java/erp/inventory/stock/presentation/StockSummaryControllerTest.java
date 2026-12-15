@@ -131,7 +131,7 @@ public class StockSummaryControllerTest {
     }
 
     @Test
-    @DisplayName("최근 7일 조정: 한국 시간 6일 전 0시부터 센다. 그 이전, 조정이 아닌 이력, 초기 재고 등록은 제외")
+    @DisplayName("최근 7일 조정: 한국 시간 6일 전 0시부터 조회 시각까지 센다. 그 이전, 미래 시각, 조정이 아닌 이력, 초기 재고 등록은 제외")
     void recentAdjustmentPeriod() throws Exception {
         insertStock(HQ, "TEST-KPI-A", 10, 0);  // 이력은 재고 행이 있어야 넣을 수 있다 (FK)
         long before = summaryValues(Role.ADMIN)[3];
@@ -140,6 +140,7 @@ public class StockSummaryControllerTest {
         insertMovement(HQ, "TEST-KPI-A", "ADJUST", "ADJ-KPI-1", from);                         // 경계: 포함
         insertMovement(HQ, "TEST-KPI-A", "ADJUST", "ADJ-KPI-2", Instant.now());                // 포함
         insertMovement(HQ, "TEST-KPI-A", "ADJUST", "ADJ-KPI-3", from.minusSeconds(1));         // 기간 전
+        insertMovement(HQ, "TEST-KPI-A", "ADJUST", "ADJ-KPI-4", Instant.now().plus(Duration.ofDays(1)));  // 미래(내일)
         insertMovement(HQ, "TEST-KPI-A", "INBOUND", "PO-KPI-1", Instant.now());                // 조정 아님
         insertMovement(HQ, "TEST-KPI-A", "ADJUST", "INITIAL-STOCK", Instant.now());            // 초기 재고 등록
 

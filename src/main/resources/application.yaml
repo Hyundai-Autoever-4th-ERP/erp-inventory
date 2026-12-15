@@ -16,6 +16,10 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  jackson:
+    deserialization:
+      # 정수 필드(수량 등)에 소수가 오면 잘라서 받지 않고 400으로 거절한다 (기본값 true: 1.9 -> 1, -0.5 -> 0)
+      accept-float-as-int: false
 
 # 부품(Item) 서비스 주소. 개발 서버는 Docker 서비스명으로 직접 호출한다 (Item이 erp-inventory의 직접 호출을 허용)
 item:
