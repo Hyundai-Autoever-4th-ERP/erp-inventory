@@ -53,7 +53,7 @@ public class HttpItemClient implements ItemClient {
         do {
             result = fetchPage(page, authorization);
             for (ItemRow row : result.content()) {
-                items.add(new ItemInfo(row.sku(), row.name(), row.category(), row.active()));
+                items.add(toItemInfo(row));
             }
             page++;
         } while (page < result.totalPages());
@@ -83,6 +83,20 @@ public class HttpItemClient implements ItemClient {
         }
     }
 
+    // 응답 원소 검증 -> ItemInfo. 200이어도 원소가 null이거나 필수값(sku, 부품명, 활성 여부)이 없으면
+    // 그대로 쓰면 NPE(500)가 나므로 Item 응답 이상으로 보고 503
+    // 분류(category)는 표시용이라 없어도 받는다 (화면은 빈 값)
+    private static ItemInfo toItemInfo(ItemRow row) {
+        if (row == null || isBlank(row.sku()) || isBlank(row.name()) || row.active() == null) {
+            throw new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE);
+        }
+        return new ItemInfo(row.sku(), row.name(), row.category(), row.active());
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
     // 지금 처리 중인 요청의 Authorization 헤더 (Gateway를 통과한 로그인 사용자 토큰)
     private String currentAuthorization() {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
@@ -104,6 +118,6 @@ public class HttpItemClient implements ItemClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ItemRow(String sku, String name, String category, boolean active) {
+    record ItemRow(String sku, String name, String category, Boolean active) {  // Boolean: 값이 빠졌는지(null) 알 수 있게
     }
 }

@@ -113,6 +113,23 @@ class HttpItemClientTest {
         assertUnavailable(client());
     }
 
+    @Test
+    @DisplayName("200이어도 목록에 null 원소가 있거나 필수값(sku, 부품명, 활성 여부)이 빠지면 503 ITEM_SERVICE_UNAVAILABLE")
+    void invalidRows() {
+        String[] invalidItems = {
+                "null",                                                                   // 원소가 null
+                "{\"id\": 1, \"name\": \"오일필터\", \"category\": \"엔진/필터\", \"active\": true}",        // sku 없음
+                "{\"id\": 1, \"sku\": \" \", \"name\": \"오일필터\", \"category\": \"엔진/필터\", \"active\": true}",  // sku 공백
+                "{\"id\": 1, \"sku\": \"OIL-FLT-001\", \"category\": \"엔진/필터\", \"active\": true}",     // 부품명 없음
+                "{\"id\": 1, \"sku\": \"OIL-FLT-001\", \"name\": null, \"category\": \"엔진/필터\", \"active\": true}", // 부품명 null
+                "{\"id\": 1, \"sku\": \"OIL-FLT-001\", \"name\": \"오일필터\", \"category\": \"엔진/필터\"}"        // 활성 여부 없음
+        };
+        for (String invalidItem : invalidItems) {
+            respond(200, page -> itemPage(invalidItem, 1));
+            assertUnavailable(client());
+        }
+    }
+
 
     // ===== 도우미 =====
 
