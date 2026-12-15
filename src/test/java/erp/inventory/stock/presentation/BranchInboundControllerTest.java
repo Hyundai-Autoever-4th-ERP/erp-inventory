@@ -256,6 +256,32 @@ class BranchInboundControllerTest {
                 .andExpect(jsonPath("$.error.code").value("REFERENCE_NO_CONFLICT"));
     }
 
+    @Test
+    @DisplayName("0개로 받은 품목을 재요청에서 빠뜨리면 400 INVALID_RECEIVED_ITEMS (0개로 명시한 것과 누락은 다르다)")
+    void receiveAgainWithoutZeroItem() throws Exception {
+        ship("SO-I6-011", 1, 1);
+
+        receive("SO-I6-011", BRANCH, items(1, 0)).andExpect(status().isCreated());
+
+        // B 누락: 재요청도 품목이 출고와 같아야 한다
+        receive("SO-I6-011", BRANCH, items(1, null))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_RECEIVED_ITEMS"));
+
+        // B를 0개로 명시하면 처음과 같은 요청 -> 200
+        receive("SO-I6-011", BRANCH, items(1, 0))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[1].receivedQuantity").value(0));
+
+        // B를 1개로 바꾸면 처음과 다른 요청 -> 409
+        receive("SO-I6-011", BRANCH, items(1, 1))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("REFERENCE_NO_CONFLICT"));
+
+        assertThat(currentStock(BRANCH, "TEST-PART-A")).isEqualTo(1);   // 한 번만 반영
+        assertThat(stockRowCount(BRANCH, "TEST-PART-B")).isZero();
+    }
+
 
     // ===== 도우미 =====
 

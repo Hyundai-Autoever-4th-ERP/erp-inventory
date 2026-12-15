@@ -105,15 +105,9 @@ public class InboundService {
         Map<String, Integer> increaseBySku = new TreeMap<>(receivedBySku);
         increaseBySku.values().removeIf(quantity -> quantity == 0);
 
-        // 2. 입고 번호 선점 (I1과 같은 방식). 이미 처리된 번호면 같은 내용 200, 다른 내용 409
-        if (inboundReceiptRepository.insertIfAbsent(referenceNo, request.receivingWarehouseCode()) == 0) {
-            List<StockMovement> received = findInboundMovements(referenceNo);
-            if (!isSameInbound(referenceNo, request.receivingWarehouseCode(), received, increaseBySku)) {
-                throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
-            }
-            return new BranchInboundResult(false, BranchInboundResponse.of(
-                    referenceNo, request.receivingWarehouseCode(), findOutboundMovements(referenceNo), received));
-        }
+        // 2. 입고 번호 선점 + 받는 창고 기록 (I1과 같은 방식). 재요청인지는 5단계에서 처리한다
+        boolean firstRequest = inboundReceiptRepository.insertIfAbsent(
+                referenceNo, request.receivingWarehouseCode()) == 1;
 
         // 3. 출고 기록: 이 번호로 출고된 적이 없으면 404 (URL이 가리키는 출고가 없음)
         List<StockMovement> outbounds = findOutboundMovements(referenceNo);
@@ -121,17 +115,30 @@ public class InboundService {
             throw new BusinessException(ErrorCode.OUTBOUND_NOT_FOUND);
         }
 
-        // 4. 받는 창고 검사 + 공유 락 (출고 이력은 한 창고에서만 나가므로 첫 이력의 창고가 출고 창고)
-        validateReceivingWarehouse(request.receivingWarehouseCode(), outbounds.getFirst().getWarehouseCode());
-
-        // 5. 품목 검사: 출고된 부품과 정확히 같고, 부품마다 실수령량 <= 출고량
+        // 4. 품목 검사 (처음이든 재요청이든): 출고된 부품과 정확히 같고, 부품마다 실수령량 <= 출고량
+        //    재요청도 검사해야 "0개로 명시한 부품"과 "빠뜨린 부품"이 구분된다.
+        //    (품목이 출고와 같다는 것이 확인되면, 이력이 없는 부품 = 0개 받은 부품이 된다)
         validateReceivedItems(outbounds, receivedBySku);
 
-        // 6. 지점 재고 증가 + 입고 이력 저장 (I1과 같은 코드)
+        // 5. 이미 처리된 번호: 받은 창고(처리 기록)와 실수령량(이력)이 같으면 200, 다르면 409
+        //    받는 창고의 상태는 다시 검사하지 않는다: 처음 반영 뒤 창고가 비활성화돼도 재시도는 200이어야 한다
+        if (!firstRequest) {
+            List<StockMovement> received = findInboundMovements(referenceNo);
+            if (!isSameInbound(referenceNo, request.receivingWarehouseCode(), received, increaseBySku)) {
+                throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
+            }
+            return new BranchInboundResult(false, BranchInboundResponse.of(
+                    referenceNo, request.receivingWarehouseCode(), outbounds, received));
+        }
+
+        // 6. 받는 창고 검사 + 공유 락 (출고 이력은 한 창고에서만 나가므로 첫 이력의 창고가 출고 창고)
+        validateReceivingWarehouse(request.receivingWarehouseCode(), outbounds.getFirst().getWarehouseCode());
+
+        // 7. 지점 재고 증가 + 입고 이력 저장 (I1과 같은 코드)
         List<StockMovement> movements = increaseStocks(
                 request.receivingWarehouseCode(), increaseBySku, referenceNo, request.performedBy());
 
-        // 7. 처음 반영했으므로 201
+        // 8. 처음 반영했으므로 201
         return new BranchInboundResult(true, BranchInboundResponse.of(
                 referenceNo, request.receivingWarehouseCode(), outbounds, movements));
     }

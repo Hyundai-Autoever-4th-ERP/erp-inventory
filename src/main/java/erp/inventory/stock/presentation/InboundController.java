@@ -71,7 +71,7 @@ public class InboundController {
                        실수령량만큼 지점 현재고를 늘리고 INBOUND 이력을 남긴다 (전부 반영 또는 전부 실패).
                        - items: 출고된 부품마다 한 줄. 못 받은 부품은 receivedQuantity 0, 실수령량은 출고 수량 이하
                        - 출고 수량과 실수령량의 차이는 재고에 반영하지 않는다 (본사 출고는 이미 반영됨, 차이 사유는 Sales가 관리)
-                       같은 referenceNo로 다시 요청하면 재고를 바꾸지 않는다.
+                       같은 referenceNo로 다시 요청하면 재고를 바꾸지 않는다. (재요청도 items는 출고 품목과 같아야 한다, 아니면 400)
                        - 받는 창고와 부품별 실수령량이 모두 같으면: 200과 처음 결과
                        - 하나라도 다르면: 409 REFERENCE_NO_CONFLICT
                        """)
