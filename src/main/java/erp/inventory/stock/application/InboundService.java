@@ -178,7 +178,8 @@ public class InboundService {
 
     // 이미 처리된 입고와 요청 내용이 같은가 (I1, I6 공통)
     //   창고: 처리 기록(inbound_receipts)의 창고와 비교. 모든 품목을 0개 받으면 이력이 없어서 이력으로는 비교할 수 없다.
-    //         기록된 창고가 없으면(컬럼 추가 전의 기존 번호) 같은지 확인할 수 없으므로 다른 것으로 본다 -> 409
+    //         기록된 창고가 없는 번호(컬럼 추가 전 번호, 배포 전환 중 구버전이 처리한 번호)는 입고 이력의 창고로 비교한다.
+    //         이력도 없으면 창고를 알 수 없으므로 다른 것으로 본다 -> 409
     //   수량: 입고 이력의 sku별 수량과 비교. quantityBySku는 0개 품목을 뺀 것 (이력에도 0개 품목은 없다)
     // performedBy는 비교하지 않는다: 처리자가 달라도 같은 입고의 재시도로 본다
     private boolean isSameInbound(String referenceNo, String warehouseCode,
@@ -186,6 +187,12 @@ public class InboundService {
         String receivedWarehouseCode = inboundReceiptRepository.findById(referenceNo)
                 .map(InboundReceipt::getWarehouseCode)
                 .orElse(null);
+
+        // 한 번호의 입고 이력은 모두 한 창고에 저장되므로 첫 이력의 창고가 받은 창고다
+        if (receivedWarehouseCode == null && !received.isEmpty()) {
+            receivedWarehouseCode = received.getFirst().getWarehouseCode();
+        }
+
         if (!warehouseCode.equals(receivedWarehouseCode)) {
             return false;
         }
