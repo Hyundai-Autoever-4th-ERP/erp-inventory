@@ -32,6 +32,13 @@ public enum ErrorCode {
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "가용 재고가 부족합니다."),
     REFERENCE_NO_CONFLICT(HttpStatus.CONFLICT, "이미 다른 내용으로 처리된 번호입니다."),
 
+    // 재고 조정
+    INVALID_ADJUSTMENT_WAREHOUSE(HttpStatus.BAD_REQUEST, "조정 창고는 활성 상태의 창고여야 합니다."),
+    INVALID_ADJUSTMENT_ITEM(HttpStatus.BAD_REQUEST, "등록된 활성 부품만 조정할 수 있습니다."),
+    INVALID_ADJUSTED_STOCK(HttpStatus.BAD_REQUEST, "조정 후 재고는 0 이상이고 예약 수량 이상이어야 합니다."),
+    NO_STOCK_CHANGE(HttpStatus.BAD_REQUEST, "실사 수량이 현재 재고와 같아 조정할 내용이 없습니다."),
+    STOCK_CHANGED(HttpStatus.CONFLICT, "다른 사용자가 먼저 재고를 변경했습니다. 현재 재고를 다시 확인해 주세요."),
+
     // 지점 입고
     OUTBOUND_NOT_FOUND(HttpStatus.NOT_FOUND, "출고 기록을 찾을 수 없습니다."),
     INVALID_RECEIVING_WAREHOUSE(HttpStatus.BAD_REQUEST, "받는 창고는 출고 창고에서 공급받는 활성 상태의 지점 창고여야 합니다."),

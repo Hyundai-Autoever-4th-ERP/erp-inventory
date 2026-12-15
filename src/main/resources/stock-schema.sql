@@ -44,6 +44,13 @@ CREATE TABLE IF NOT EXISTS inbound_receipts (
 -- 이미 만들어진 DB(컬럼 추가 전)용: 컬럼을 추가하고, 기존 번호는 입고 이력의 창고로 채운다.
 -- 입고 이력이 없는 기존 번호(모든 품목 0개 수령)는 알 수 없으므로 NULL로 남는다 -> 재요청하면 409
 ALTER TABLE inbound_receipts ADD COLUMN IF NOT EXISTS warehouse_code TEXT;
+
+-- 재고 직접 조정(A1)의 "왜": 사유 코드(MISSING_INBOUND, DAMAGED, STOCKTAKE, RETURN, OTHER)와 메모(500자 이내)
+-- 조정이 아닌 이력(입고, 출고)은 둘 다 NULL (처리 번호가 사유를 대신한다)
+-- 이미 만들어진 DB(로컬, 개발 서버)에도 컬럼이 생기도록 CREATE TABLE이 아니라 ALTER로 추가한다
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS reason TEXT;
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS memo TEXT;
+
 UPDATE inbound_receipts receipt
 SET warehouse_code = movement.warehouse_code
 FROM stock_movements movement
