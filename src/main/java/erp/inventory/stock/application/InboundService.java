@@ -64,15 +64,15 @@ public class InboundService {
             }
         }
 
-        // 2. 입고 번호 선점 (멱등성): 처리 기록 행을 INSERT
+        // 2. 입고 번호 선점 (멱등성): 처리 기록 행을 INSERT (입고 창고도 함께 기록)
         //    - 0행: 이미 처리된 번호
         //        같은 내용의 재요청 -> 재고는 건드리지 않고 기존 결과 (200)
         //        다른 내용(창고, 부품, 수량) -> 409 REFERENCE_NO_CONFLICT (200이면 호출자가 새 내용대로 입고됐다고 오해할 수 있다)
         //    - 같은 번호의 요청이 처리 중이면 여기서 기다렸다가, 그 요청이 커밋하면 0행이 된다.
         //    아래 단계에서 예외가 나면 롤백되어 이 행도 사라진다 -> 같은 번호로 다시 시도할 수 있다.
-        if (inboundReceiptRepository.insertIfAbsent(request.referenceNo()) == 0) {
+        if (inboundReceiptRepository.insertIfAbsent(request.referenceNo(), request.warehouseCode()) == 0) {
             List<StockMovement> received = findInboundMovements(request.referenceNo());
-            if (!isSameInbound(received, request.warehouseCode(), quantityBySku)) {
+            if (!isSameInbound(request.referenceNo(), request.warehouseCode(), received, quantityBySku)) {
                 throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
             }
             return new InboundResult(false, InboundResponse.from(received));
@@ -106,9 +106,9 @@ public class InboundService {
         increaseBySku.values().removeIf(quantity -> quantity == 0);
 
         // 2. 입고 번호 선점 (I1과 같은 방식). 이미 처리된 번호면 같은 내용 200, 다른 내용 409
-        if (inboundReceiptRepository.insertIfAbsent(referenceNo) == 0) {
+        if (inboundReceiptRepository.insertIfAbsent(referenceNo, request.receivingWarehouseCode()) == 0) {
             List<StockMovement> received = findInboundMovements(referenceNo);
-            if (!isSameInbound(received, request.receivingWarehouseCode(), increaseBySku)) {
+            if (!isSameInbound(referenceNo, request.receivingWarehouseCode(), received, increaseBySku)) {
                 throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
             }
             return new BranchInboundResult(false, BranchInboundResponse.of(
@@ -169,14 +169,21 @@ public class InboundService {
                 referenceNo, MovementType.INBOUND);
     }
 
-    // 이미 처리된 입고와 요청 내용(창고, sku별 수량)이 같은가
+    // 이미 처리된 입고와 요청 내용이 같은가 (I1, I6 공통)
+    //   창고: 처리 기록(inbound_receipts)의 창고와 비교. 모든 품목을 0개 받으면 이력이 없어서 이력으로는 비교할 수 없다.
+    //         기록된 창고가 없으면(컬럼 추가 전의 기존 번호) 같은지 확인할 수 없으므로 다른 것으로 본다 -> 409
+    //   수량: 입고 이력의 sku별 수량과 비교. quantityBySku는 0개 품목을 뺀 것 (이력에도 0개 품목은 없다)
     // performedBy는 비교하지 않는다: 처리자가 달라도 같은 입고의 재시도로 본다
-    private boolean isSameInbound(List<StockMovement> received, String warehouseCode, Map<String, Integer> quantityBySku) {
+    private boolean isSameInbound(String referenceNo, String warehouseCode,
+                                  List<StockMovement> received, Map<String, Integer> quantityBySku) {
+        String receivedWarehouseCode = inboundReceiptRepository.findById(referenceNo)
+                .map(InboundReceipt::getWarehouseCode)
+                .orElse(null);
+        if (!warehouseCode.equals(receivedWarehouseCode)) {
+            return false;
+        }
         Map<String, Integer> receivedQuantityBySku = new TreeMap<>();
         for (StockMovement movement : received) {
-            if (!movement.getWarehouseCode().equals(warehouseCode)) {
-                return false;
-            }
             receivedQuantityBySku.put(movement.getSku(), movement.getQuantityChange());  // 입고 이력은 양수
         }
         return receivedQuantityBySku.equals(quantityBySku);

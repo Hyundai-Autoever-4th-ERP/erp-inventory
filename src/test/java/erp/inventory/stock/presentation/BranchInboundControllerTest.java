@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 지점 입고 반영 API(I6) 테스트.
  *
  * 테스트 전용 창고
- *   WH-HQ-910 (본사, 출고 창고) <- WH-BR-910 (활성 지점), WH-BR-912 (비활성 지점)
+ *   WH-HQ-910 (본사, 출고 창고)  <- WH-BR-910 (활성 지점), WH-BR-913 (활성 지점), WH-BR-912 (비활성 지점)
  *   WH-HQ-911 (다른 본사)       <- WH-BR-911 (다른 본사에서 공급받는 지점)
  * 출고는 실제 API(I2, I3 -> I4)로 만든 뒤 지점 입고를 요청한다.
  * @Transactional: 테스트가 끝나면 롤백 -> 만든 데이터는 남지 않는다.
@@ -61,6 +61,7 @@ class BranchInboundControllerTest {
         warehouseRepository.save(Warehouse.create("WH-HQ-911", "지점입고 테스트 다른 본사", WarehouseType.HQ, "부산", null));
         warehouseRepository.save(Warehouse.create(BRANCH, "지점입고 테스트 지점", WarehouseType.BRANCH, "서울", HQ));
         warehouseRepository.save(Warehouse.create("WH-BR-911", "다른 본사의 지점", WarehouseType.BRANCH, "부산", "WH-HQ-911"));
+        warehouseRepository.save(Warehouse.create("WH-BR-913", "같은 본사의 다른 지점", WarehouseType.BRANCH, "서울", HQ));
         Warehouse inactiveBranch = Warehouse.create("WH-BR-912", "비활성 지점", WarehouseType.BRANCH, "서울", HQ);
         inactiveBranch.deactivate();
         warehouseRepository.save(inactiveBranch);
@@ -235,6 +236,26 @@ class BranchInboundControllerTest {
         }
         assertThat(inboundMovementCount("SO-I6-009")).isZero();
     }
+
+    @Test
+    @DisplayName("모든 품목을 0개 받은 번호로 다시 요청하면 같은 지점은 200, 다른 지점은 409 (입고 이력이 없어도 받은 창고로 비교)")
+    void receiveAllZeroAgain() throws Exception {
+        ship("SO-I6-010", 2, 0);
+
+        receive("SO-I6-010", BRANCH, items(0, null)).andExpect(status().isCreated());
+        assertThat(inboundMovementCount("SO-I6-010")).isZero();  // 0개 수령 -> 입고 이력 없음
+
+        receive("SO-I6-010", BRANCH, items(0, null))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.warehouseCode").value(BRANCH))
+                .andExpect(jsonPath("$.data.items[0].receivedQuantity").value(0));
+
+        // WH-BR-913은 같은 본사에서 공급받는 활성 지점이라 처음 요청이었다면 받을 수 있다. 하지만 처음 받은 지점과 다르다
+        receive("SO-I6-010", "WH-BR-913", items(0, null))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("REFERENCE_NO_CONFLICT"));
+    }
+
 
     // ===== 도우미 =====
 

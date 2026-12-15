@@ -27,6 +27,11 @@ public class InboundReceipt {
     @Column(name = "reference_no")
     private String referenceNo;
 
+    // 받은 창고. 재요청 때 처음 요청과 창고가 같은지 비교한다 (모든 품목을 0개 받으면 입고 이력이 없으므로 여기서 비교)
+    // 컬럼 추가 전에 처리된 번호 중 입고 이력이 없는 번호는 null
+    @Column(name = "warehouse_code")
+    private String warehouseCode;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 }
