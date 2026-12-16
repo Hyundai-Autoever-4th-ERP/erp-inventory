@@ -11,6 +11,7 @@ import erp.inventory.stock.application.dto.AdjustmentRequest;
 import erp.inventory.stock.domain.AdjustmentReason;
 import erp.inventory.stock.domain.AdjustmentType;
 import erp.inventory.stock.application.dto.StockSearchRequest;
+import erp.inventory.stock.application.dto.MovementSearchRequest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +52,9 @@ class StockServiceConnectionTest {
     @Autowired
     private DataSource dataSource;
 
+    @Autowired
+    private MovementService movementService;
+
     @MockitoBean
     private ItemClient itemClient;
 
@@ -65,6 +69,22 @@ class StockServiceConnectionTest {
 
         AuthUser hqUser = new AuthUser("TEST001", "테스터", Role.HQ_STAFF, TenancyType.HQ, "HQ");
         stockService.getStocks(hqUser, new StockSearchRequest(null, null, null, null, null, null, null));
+
+        assertThat(result.get()).isEqualTo("connected");
+    }
+
+    @Test
+    @DisplayName("재고 이동 이력: Item 응답을 기다리는 동안 DB 커넥션을 잡고 있지 않다")
+    void getMovementsReleasesConnectionWhileCallingItem() {
+        AtomicReference<String> result = new AtomicReference<>();
+        given(itemClient.findAll()).willAnswer(invocation -> {
+            result.set(tryGetConnection());
+            return List.of(new ItemInfo("OIL-FLT-001", "오일필터", "엔진/필터", true));
+        });
+
+        AuthUser hqUser = new AuthUser("TEST001", "테스터", Role.HQ_STAFF, TenancyType.HQ, "HQ");
+        movementService.getMovements(hqUser,
+                new MovementSearchRequest(null, null, null, null, null, null, null, null, null, null, null));
 
         assertThat(result.get()).isEqualTo("connected");
     }

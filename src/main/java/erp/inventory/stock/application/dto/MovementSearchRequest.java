@@ -6,6 +6,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
+import org.springframework.data.domain.Sort;
 import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.Instant;
@@ -15,17 +17,21 @@ import java.util.List;
 import java.util.Objects;
 
 /*
- * M1. 재고 이동 이력 검색 조건 (쿼리 파라미터).
- * 예: GET /api/inventory/movements?sku=ENG-OIL-0W20-4L&from=2026-06-15&to=2026-12-15
+ * M1. 재고 이동 이력 검색 조건 (쿼리 파라미터). 재고 이력 화면(IV-03)의 검색, 필터 바와 정렬, 페이지
+ * 예: GET /api/inventory/movements?keyword=패드&movementTypes=ADJUST&from=2026-12-10&to=2026-12-16&sort=QUANTITY&direction=ASC
  * 기간 외의 조건은 선택 (보내지 않으면 그 조건은 적용하지 않는다).
- * 기간은 항상 적용한다: 보내지 않으면 최근 6개월 (요구사항: 임의 부품의 6개월 이력 즉시 조회)
+ * 기간은 항상 적용한다: 보내지 않으면 최근 30일 (화면 안내서: 시작일 기본값 30일 전, 종료일 기본값 오늘)
  */
 public record MovementSearchRequest(
+        @Schema(description = "통합 검색어: 부품 코드 또는 부품명 부분 일치 (대소문자 무시, 100자 이내)", example = "패드")
+        @Size(max = 100)
+        String keyword,
+
         @Schema(description = "창고 코드 여러 개 (쉼표로 구분하거나 파라미터를 반복). 없으면 전체. 지점 사용자는 자기 창고만 가능",
                 example = "WH-HQ-001,WH-HQ-002")
         List<String> warehouseCodes,
 
-        @Schema(description = "부품 코드 (정확히 일치)", example = "ENG-OIL-0W20-4L")
+        @Schema(description = "부품 코드 (정확히 일치. 재고 조회 상세 패널의 '전체 이력 보기'로 들어올 때)", example = "ENG-OIL-0W20-4L")
         String sku,
 
         @Schema(description = "이동 유형 여러 개 (쉼표로 구분하거나 파라미터를 반복. INBOUND: 입고, OUTBOUND: 출고, ADJUST: 조정, TRANSFER: 창고 간 이동). 없으면 전체",
@@ -35,24 +41,32 @@ public record MovementSearchRequest(
         @Schema(description = "처리 번호 (정확히 일치. 예: 판매 주문 번호)", example = "SO-CURL-0001")
         String referenceNo,
 
-        @Schema(description = "시작일 (한국 날짜, 포함). 없으면 종료일의 6개월 전", example = "2026-06-15")
+        @Schema(description = "시작일 (한국 날짜, 포함). 없으면 종료일의 30일 전", example = "2026-11-16")
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)  // "2026-06-15" 형식으로 받는다
         LocalDate from,
 
-        @Schema(description = "종료일 (한국 날짜, 포함). 없으면 오늘", example = "2026-12-15")
+        @Schema(description = "종료일 (한국 날짜, 포함). 없으면 오늘", example = "2026-12-16")
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
         LocalDate to,
+
+        @Schema(description = "정렬 기준 (CREATED_AT: 일시, SKU: 부품 코드, WAREHOUSE: 창고 코드, MOVEMENT_TYPE: 유형, "
+                + "QUANTITY: 수량, PERFORMED_BY: 담당자 사번). 없으면 CREATED_AT. 같은 값이면 최신순", example = "CREATED_AT")
+        MovementSort sort,  // 없는 값이면 400
+
+        @Schema(description = "정렬 방향 (ASC, DESC). 없으면 DESC", example = "DESC")
+        Sort.Direction direction,
 
         @Schema(description = "페이지 번호 (0부터). page * size는 2147483647 이하", example = "0")
         @Min(0)
         Integer page,
 
-        @Schema(description = "페이지 크기 (1~100)", example = "20")
+        @Schema(description = "페이지 크기 (1~100). 없으면 50 (화면 드롭다운 20, 50, 100)", example = "50")
         @Min(1) @Max(100)
         Integer size
 ) {
 
-    private static final int DEFAULT_PERIOD_MONTHS = 6;
+    private static final int DEFAULT_PERIOD_DAYS = 30;
+    private static final int DEFAULT_SIZE = 50;
     private static final int MAX_PERIOD_DAYS = 365;
     // 받을 수 있는 날짜 범위 (4자리 연도). 범위 밖의 날짜는 시각 계산이나 DB 저장 범위를 넘을 수 있다.
     private static final LocalDate MIN_DATE = LocalDate.of(1, 1, 1);
@@ -70,16 +84,19 @@ public record MovementSearchRequest(
         movementTypes = (movementTypes == null) ? List.of() : movementTypes.stream()
                 .distinct()
                 .toList();
+        keyword = blankToNull(keyword);                  // "?keyword=" 처럼 빈 값은 "조건 없음"으로
         sku = blankToNull(sku);
         referenceNo = blankToNull(referenceNo);
         to = (to == null) ? LocalDate.now(TimeZones.KST) : to;  // 기본: 오늘 (한국 날짜)
         if (from == null) {
-            // 기본: 종료일 6개월 전. 단, 종료일이 받을 수 있는 범위보다 이전이면 계산하지 않는다.
-            // (-999999999년 같은 날짜에서 6개월을 빼면 예외가 나서 500이 된다. 이런 종료일은 아래 검증에서 400)
-            from = to.isBefore(MIN_DATE) ? to : to.minusMonths(DEFAULT_PERIOD_MONTHS);
+            // 기본: 종료일 30일 전. 단, 종료일이 받을 수 있는 범위보다 이전이면 계산하지 않는다.
+            // (-999999999년 같은 날짜에서 30일을 빼면 예외가 나서 500이 된다. 이런 종료일은 아래 검증에서 400)
+            from = to.isBefore(MIN_DATE) ? to : to.minusDays(DEFAULT_PERIOD_DAYS);
         }
+        sort = (sort == null) ? MovementSort.CREATED_AT : sort;               // 기본: 일시
+        direction = (direction == null) ? Sort.Direction.DESC : direction;   // 기본: 내림차순 (최신이 위)
         page = (page == null) ? 0 : page;
-        size = (size == null) ? 20 : size;
+        size = (size == null) ? DEFAULT_SIZE : size;
     }
 
     // 기간: 0001-01-01 ~ 9999-12-31 안이고, 시작일 <= 종료일
