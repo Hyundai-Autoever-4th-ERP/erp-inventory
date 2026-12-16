@@ -54,11 +54,12 @@ public record AdjustmentRequest(
         String memo
 ) {
 
-    // compact constructor: 앞뒤 공백 정리, 빈 메모는 null (검증은 이 다음에 실행된다)
+    // compact constructor: 요청 키, 메모만 앞뒤 공백 정리, 빈 메모는 null (검증은 이 다음에 실행된다)
+    // 창고 코드, 품번은 공백을 지우지 않고 받은 그대로 찾는다 (안전재고 설정 S4와 같은 규칙):
+    // 창고 등록, 입고는 끝 공백까지 그대로 저장하므로, 지우고 찾으면 공백만 다른 다른 행(PART와 PART )을 조정한다.
+    // (" "만 보내면 @NotBlank에서 400. 화면은 재고 목록 응답의 값을 그대로 보낸다)
     public AdjustmentRequest {
         idempotencyKey = (idempotencyKey == null) ? null : idempotencyKey.strip();
-        warehouseCode = (warehouseCode == null) ? null : warehouseCode.strip();
-        sku = (sku == null) ? null : sku.strip();
         memo = (memo == null || memo.isBlank()) ? null : memo.strip();
     }
 
