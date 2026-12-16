@@ -3,7 +3,6 @@ package erp.inventory.stock.application;
 import erp.inventory.client.item.ItemClient;
 import erp.inventory.client.item.ItemInfo;
 import erp.inventory.global.auth.AuthUser;
-import erp.inventory.global.auth.Role;
 import erp.inventory.global.exception.BusinessException;
 import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.global.response.PageResponse;
@@ -30,7 +29,6 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -70,7 +68,7 @@ public class StockService {
     //    재고 행은 최대 "창고 수 x 부품 수"(현재 801행)라서 한 번에 읽어도 부담이 작다.
     public PageResponse<StockResponse> getStocks(AuthUser loginUser, StockSearchRequest request) {
         // 1. 조회할 창고 (지점 사용자는 자기 창고로 고정. 빈 목록 = 전체)
-        List<String> warehouseCodes = resolveWarehouseCodes(loginUser, request.warehouseCodes());
+        List<String> warehouseCodes = WarehouseAccess.resolveWarehouseCodes(loginUser, request.warehouseCodes());
 
         // 2. 부품명 (Item 서비스). 트랜잭션 밖 -> 응답을 기다리는 동안 DB 커넥션을 잡지 않는다
         Map<String, String> itemNameBySku = itemClient.findAll().stream()
@@ -106,7 +104,7 @@ public class StockService {
     // 트랜잭션: 목록과 같이 Item은 트랜잭션 밖, DB 조회(재고 행, 조정 건수)만 짧은 읽기 트랜잭션
     public StockSummaryResponse getSummary(AuthUser loginUser) {
         // 1. 범위: 요청 창고 없이 격리 규칙만 적용 -> HQ는 빈 목록(전체), 지점은 [자기 창고]
-        List<String> warehouseCodes = resolveWarehouseCodes(loginUser, List.of());
+        List<String> warehouseCodes = WarehouseAccess.resolveWarehouseCodes(loginUser, List.of());
 
         // 2. 활성 부품 (Item 서비스). 트랜잭션 밖 -> 응답을 기다리는 동안 DB 커넥션을 잡지 않는다
         Set<String> activeSkus = itemClient.findAll().stream()
@@ -151,7 +149,7 @@ public class StockService {
     //          Item 호출은 그 트랜잭션이 끝난 뒤에 한다 (응답을 기다리는 동안 DB 커넥션을 잡지 않는다)
     public ItemStockResponse getItemStocks(AuthUser loginUser, String sku) {
         // 1. 조회 범위 (HQ는 빈 목록 = 전체, 지점은 [자기 창고])
-        List<String> warehouseCodes = resolveWarehouseCodes(loginUser, List.of());
+        List<String> warehouseCodes = WarehouseAccess.resolveWarehouseCodes(loginUser, List.of());
 
         // 2. DB 조회: 범위 안의 창고별 재고(창고 코드 순) + 그 창고들의 최근 이동 5건 + 창고명
         //    기본 격리 수준(READ COMMITTED)은 쿼리마다 그 순간에 커밋된 데이터를 본다.
@@ -209,19 +207,6 @@ public class StockService {
         template.setReadOnly(true);
         template.setIsolationLevel(isolationLevel);
         return template.execute(status -> work.get());
-    }
-
-    // 소속 격리: HQ(ADMIN, HQ_MANAGER, HQ_STAFF)는 요청한 창고들(없으면 전체),
-    // 지점(BRANCH_MANAGER, BRANCH_STAFF)은 자기 창고(tenancyCode)만. 다른 창고가 하나라도 있으면 403
-    private List<String> resolveWarehouseCodes(AuthUser loginUser, List<String> requestedCodes) {
-        if (!loginUser.hasAnyRole(Role.BRANCH_MANAGER, Role.BRANCH_STAFF)) {
-            return requestedCodes;
-        }
-        String ownCode = loginUser.tenancyCode();  // 지점 사용자의 소속 코드 = 지점 창고 코드 (예: WH-BR-001)
-        if (ownCode == null || requestedCodes.stream().anyMatch(code -> !code.equals(ownCode))) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
-        }
-        return List.of(ownCode);
     }
 
     // 통합 검색: 부품 코드 또는 부품명에 검색어가 들어 있는가 (대소문자 무시)

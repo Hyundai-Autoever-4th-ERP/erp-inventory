@@ -1,6 +1,7 @@
 package erp.inventory.stock.domain;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -8,7 +9,8 @@ import java.util.List;
 import java.util.Collection;
 import java.time.Instant;
 
-public interface StockMovementRepository extends JpaRepository<StockMovement, Long> {
+// JpaSpecificationExecutor: 이동 이력 검색(M1)의 findAll(조건, 페이지) -> 조건을 값이 있는 것만 골라 조합한다
+public interface StockMovementRepository extends JpaRepository<StockMovement, Long>, JpaSpecificationExecutor<StockMovement> {
 
     // 같은 처리 번호의 이력 조회 (중복 요청이면 재고는 건드리지 않고 이 이력으로 기존 결과를 만든다)
     // WHERE reference_no = ? AND movement_type = ? ORDER BY sku

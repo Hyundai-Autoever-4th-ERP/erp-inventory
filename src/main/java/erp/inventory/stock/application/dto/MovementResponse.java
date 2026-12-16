@@ -1,0 +1,35 @@
+package erp.inventory.stock.application.dto;
+
+import erp.inventory.global.time.TimeZones;
+import erp.inventory.stock.domain.MovementType;
+import erp.inventory.stock.domain.StockMovement;
+
+import java.time.OffsetDateTime;
+
+/*
+ * 재고 이동 이력 응답. 요구사항의 4요소: 누가(performedBy), 언제(createdAt),
+ * 무엇을(warehouseCode, sku, quantityChange), 왜(movementType, referenceNo)
+ */
+public record MovementResponse(
+        Long id,
+        String sku,
+        String warehouseCode,
+        MovementType movementType,  // INBOUND / OUTBOUND / ADJUST / TRANSFER
+        int quantityChange,         // 변화량: 늘면 +, 줄면 -
+        String referenceNo,         // 처리 번호 (구매/판매 주문 번호, INITIAL-STOCK 등)
+        String performedBy,         // 처리한 직원 사번 (초기 재고는 SYSTEM)
+        OffsetDateTime createdAt    // 한국 시간 (예: 2026-12-14T15:44:11.893+09:00)
+) {
+
+    public static MovementResponse from(StockMovement movement) {
+        return new MovementResponse(
+                movement.getId(),
+                movement.getSku(),
+                movement.getWarehouseCode(),
+                movement.getMovementType(),
+                movement.getQuantityChange(),
+                movement.getReferenceNo(),
+                movement.getPerformedBy(),
+                OffsetDateTime.ofInstant(movement.getCreatedAt(), TimeZones.KST));  // 시점 -> 한국 시간 표기
+    }
+}
