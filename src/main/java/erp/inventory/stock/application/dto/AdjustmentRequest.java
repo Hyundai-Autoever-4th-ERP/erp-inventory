@@ -17,6 +17,12 @@ import jakarta.validation.constraints.Size;
  *   (실사 보정은 최종 수량을 덮어쓰므로, 화면을 본 뒤 들어온 입출고를 모르고 덮어쓰지 않도록 반드시 확인한다)
  */
 public record AdjustmentRequest(
+        @Schema(description = "요청 키 (멱등 키). 저장 버튼을 처음 누를 때 화면이 만든 값(UUID 권장)을 재시도에도 그대로 보낸다. "
+                + "같은 키의 조정은 한 번만 반영되고, 재요청에는 처음 결과를 200으로 돌려준다", example = "7f9c2b1e-4d3a-4f0e-9a51-2c8e6b0d1f37")
+        @NotBlank
+        @Size(max = 100)
+        String idempotencyKey,
+
         @Schema(description = "창고 코드 (활성 창고)", example = "WH-HQ-001")
         @NotBlank
         String warehouseCode,
@@ -50,6 +56,7 @@ public record AdjustmentRequest(
 
     // compact constructor: 앞뒤 공백 정리, 빈 메모는 null (검증은 이 다음에 실행된다)
     public AdjustmentRequest {
+        idempotencyKey = (idempotencyKey == null) ? null : idempotencyKey.strip();
         warehouseCode = (warehouseCode == null) ? null : warehouseCode.strip();
         sku = (sku == null) ? null : sku.strip();
         memo = (memo == null || memo.isBlank()) ? null : memo.strip();

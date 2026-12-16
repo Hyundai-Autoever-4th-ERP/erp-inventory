@@ -51,6 +51,24 @@ ALTER TABLE inbound_receipts ADD COLUMN IF NOT EXISTS warehouse_code TEXT;
 ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS reason TEXT;
 ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS memo TEXT;
 
+-- ===== 재고 조정 처리 기록 (A1 멱등성) =====
+-- 요청 키(화면이 저장 버튼을 처음 누를 때 만든 값)당 한 행. inbound_receipts와 같은 원리로 같은 요청은 한 번만 반영한다.
+-- 재요청이 왔을 때 처음 요청과 내용이 같은지 비교하려고 요청 내용도 함께 저장한다.
+-- 조정 결과(변화량)는 조정 번호(adjustment_no)로 이력에서 찾는다. 조정 전 재고 = expected_current_stock (같아야만 반영되므로)
+CREATE TABLE IF NOT EXISTS adjustment_receipts (
+    idempotency_key        TEXT PRIMARY KEY,
+    adjustment_no          TEXT    NOT NULL UNIQUE,
+    warehouse_code         TEXT    NOT NULL,
+    sku                    TEXT    NOT NULL,
+    adjustment_type        TEXT    NOT NULL,
+    quantity               INTEGER NOT NULL,
+    expected_current_stock INTEGER NOT NULL,
+    reason                 TEXT    NOT NULL,
+    memo                   TEXT,
+    performed_by           TEXT    NOT NULL,
+    created_at             TIMESTAMPTZ NOT NULL
+);
+
 UPDATE inbound_receipts receipt
 SET warehouse_code = movement.warehouse_code
 FROM stock_movements movement

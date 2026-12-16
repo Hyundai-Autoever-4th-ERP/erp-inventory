@@ -30,7 +30,9 @@ public record AdjustmentResponse(
         OffsetDateTime createdAt    // 한국 시간
 ) {
 
-    public static AdjustmentResponse of(AdjustmentType type, StockMovement movement, Stock stock) {
+    // previousStock: 조정 전 현재고 (처음 요청은 잠근 재고 행의 값, 재요청은 처리 기록의 expectedCurrentStock)
+    // 재고 숫자(currentStock, reservedStock, availableStock, status)는 stock의 지금 값이다
+    public static AdjustmentResponse of(AdjustmentType type, int previousStock, StockMovement movement, Stock stock) {
         return new AdjustmentResponse(
                 movement.getReferenceNo(),
                 movement.getWarehouseCode(),
@@ -38,7 +40,7 @@ public record AdjustmentResponse(
                 type,
                 movement.getReason(),
                 movement.getMemo(),
-                stock.getCurrentStock() - movement.getQuantityChange(),
+                previousStock,
                 movement.getQuantityChange(),
                 stock.getCurrentStock(),
                 stock.getReservedStock(),

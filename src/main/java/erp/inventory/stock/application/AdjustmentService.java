@@ -8,6 +8,9 @@ import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.global.time.TimeZones;
 import erp.inventory.stock.application.dto.AdjustmentRequest;
 import erp.inventory.stock.application.dto.AdjustmentResponse;
+import erp.inventory.stock.domain.AdjustmentReceipt;
+import erp.inventory.stock.domain.AdjustmentReceiptRepository;
+import erp.inventory.stock.domain.MovementType;
 import erp.inventory.stock.domain.Stock;
 import erp.inventory.stock.domain.StockMovement;
 import erp.inventory.stock.domain.StockMovementRepository;
@@ -23,6 +26,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 
 /*
@@ -45,9 +49,10 @@ public class AdjustmentService {
     private final StockRepository stockRepository;
     private final StockMovementRepository stockMovementRepository;
     private final TransactionTemplate transactionTemplate;
+    private final AdjustmentReceiptRepository adjustmentReceiptRepository;
 
     // A1. 재고 직접 추가, 조정: 현재고 변경 + ADJUST 이력(조정 번호, 사유, 메모, 처리자)
-    public AdjustmentResponse adjust(AuthUser loginUser, AdjustmentRequest request) {
+    public AdjustmentResult adjust(AuthUser loginUser, AdjustmentRequest request) {
         // 1. 부품 확인 (Item, 트랜잭션 밖): 등록된 활성 부품만 (화면 드롭다운도 활성 부품만 보여준다)
         ItemInfo item = itemClient.findBySku(request.sku()).orElse(null);
         if (item == null || !item.active()) {
@@ -55,19 +60,38 @@ public class AdjustmentService {
         }
 
         // 2. DB 변경만 트랜잭션으로 (중간에 예외가 나면 재고 행 생성까지 모두 롤백)
-        AdjustmentResponse response = transactionTemplate.execute(status -> adjustStock(loginUser, request));
+        AdjustmentResult result = transactionTemplate.execute(status -> adjustStock(loginUser, request));
+        AdjustmentResponse response = result.response();
+        if (!result.created()) {
+            return result;  // 재요청: 재고를 바꾸지 않았으므로 조정 로그를 남기지 않는다
+        }
 
         // 3. 기록 (화면 안내서: 같은 사용자의 단시간 반복 조정은 막지 않고 백엔드 로그로 남긴다)
         log.info("재고 조정 adjustmentNo={} by={} warehouse={} sku={} type={} change={} ({} -> {}) reason={}",
                 response.adjustmentNo(), response.performedBy(), response.warehouseCode(), response.sku(),
                 response.type(), response.quantityChange(), response.previousStock(), response.currentStock(),
                 response.reason());
-        return response;
+        return result;
     }
 
-    private AdjustmentResponse adjustStock(AuthUser loginUser, AdjustmentRequest request) {
+    private AdjustmentResult adjustStock(AuthUser loginUser, AdjustmentRequest request) {
         String warehouseCode = request.warehouseCode();
         String sku = request.sku();
+        String adjustmentNo = newAdjustmentNo();
+
+        // 0. 요청 키 선점 (멱등성): 처리 기록 행을 INSERT (요청 내용도 함께 기록)
+        //    - 0행: 이미 처리된 키 = 재시도(네트워크 오류 뒤 다시 보냄, 버튼 두 번 클릭)
+        //        같은 내용 -> 재고는 건드리지 않고 처음 결과 (200)
+        //        다른 내용 -> 409 ADJUSTMENT_KEY_CONFLICT (200이면 새 내용대로 조정됐다고 오해할 수 있다)
+        //    - 같은 키의 요청이 처리 중이면 여기서 기다렸다가, 그 요청이 커밋하면 0행이 된다.
+        //    아래 단계에서 예외(400, 409)가 나면 롤백되어 이 행도 사라진다 -> 같은 키로 다시 시도할 수 있다.
+        //    (expectedCurrentStock 검사만으로는 부족하다: 다른 조정으로 현재고가 원래 값으로 돌아오면 재전송이 통과한다)
+        int inserted = adjustmentReceiptRepository.insertIfAbsent(request.idempotencyKey(), adjustmentNo,
+                warehouseCode, sku, request.type().name(), request.quantity(), request.expectedCurrentStock(),
+                request.reason().name(), request.memo(), loginUser.employeeId());
+        if (inserted == 0) {
+            return new AdjustmentResult(false, previousResult(request));
+        }
 
         // 1. 창고 검사 + 공유 락: 존재하는 활성 창고만 (본사, 지점 모두. 본문의 참조값 오류이므로 400)
         //    조정이 끝날 때까지 창고 비활성화(FOR UPDATE)는 기다린다 (입고와 같은 방식)
@@ -100,7 +124,8 @@ public class AdjustmentService {
 
         // 5. 결과 검사: 음수 불가, 예약 수량보다 적게 만들 수 없다 (예약분은 다른 주문 몫) -> 400
         //    실사 결과가 지금과 같으면 바꿀 것이 없다 (이력의 변화량은 0일 수 없다) -> 400
-        if (target < stock.getReservedStock()) {  // 예약이 0이면 "음수 불가"와 같다
+        //    현재고는 int라서 2,147,483,647을 넘을 수 없다 -> 400 (넘기면 stock.adjust()의 addExact가 예외를 던져 500이 된다)
+        if (target < stock.getReservedStock() || target > Integer.MAX_VALUE) {  // 예약이 0이면 "음수 불가"와 같다
             throw new BusinessException(ErrorCode.INVALID_ADJUSTED_STOCK);
         }
         if (target == previous) {
@@ -111,10 +136,33 @@ public class AdjustmentService {
         int quantityChange = Math.toIntExact(target - previous);
         stock.adjust(quantityChange);
         StockMovement movement = stockMovementRepository.save(StockMovement.adjust(
-                warehouseCode, sku, quantityChange, newAdjustmentNo(),
+                warehouseCode, sku, quantityChange, adjustmentNo,
                 loginUser.employeeId(), request.reason(), request.memo()));
 
-        return AdjustmentResponse.of(request.type(), movement, stock);
+        return new AdjustmentResult(true, AdjustmentResponse.of(request.type(), previous, movement, stock));
+    }
+
+    // 재요청: 처음 요청과 내용이 같으면 그때 남긴 조정 이력으로 응답을 만든다 (재고는 바꾸지 않는다)
+    // 처리자(performedBy)는 비교하지 않는다: 입고처럼 처리자가 달라도 같은 요청의 재시도로 본다
+    // 창고, 부품 상태는 다시 검사하지 않는다: 처음 반영 뒤 비활성화돼도 재시도는 200이어야 한다
+    private AdjustmentResponse previousResult(AdjustmentRequest request) {
+        AdjustmentReceipt receipt = adjustmentReceiptRepository.findById(request.idempotencyKey()).orElseThrow();
+        boolean sameRequest = receipt.getWarehouseCode().equals(request.warehouseCode())
+                && receipt.getSku().equals(request.sku())
+                && receipt.getAdjustmentType() == request.type()
+                && receipt.getQuantity() == request.quantity()
+                && receipt.getExpectedCurrentStock() == request.expectedCurrentStock()
+                && receipt.getReason() == request.reason()
+                && Objects.equals(receipt.getMemo(), request.memo());
+        if (!sameRequest) {
+            throw new BusinessException(ErrorCode.ADJUSTMENT_KEY_CONFLICT);
+        }
+        StockMovement movement = stockMovementRepository
+                .findAllByReferenceNoAndMovementTypeOrderBySkuAsc(receipt.getAdjustmentNo(), MovementType.ADJUST)
+                .getFirst();
+        Stock stock = stockRepository.findByWarehouseCodeAndSku(receipt.getWarehouseCode(), receipt.getSku())
+                .orElseThrow();
+        return AdjustmentResponse.of(receipt.getAdjustmentType(), receipt.getExpectedCurrentStock(), movement, stock);
     }
 
     // 조정 번호: ADJ-한국날짜-무작위 8자리 (예: ADJ-20261215-3F9A1C2B). 이력의 referenceNo로 저장한다.
