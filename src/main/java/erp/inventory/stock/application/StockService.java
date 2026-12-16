@@ -75,7 +75,9 @@ public class StockService {
                 .collect(Collectors.toMap(ItemInfo::sku, ItemInfo::name, (first, second) -> first));
 
         // 3. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 창고명, 최근 조정일
-        StockSnapshot snapshot = readOnly(() -> new StockSnapshot(
+        //    REPEATABLE_READ: 세 쿼리가 첫 쿼리 시점의 스냅샷을 함께 본다 (S2, S3와 같은 방식)
+        //    기본(READ COMMITTED)이면 재고 행을 읽은 뒤 조정이 커밋될 때 "현재고는 조정 전, 최근 조정일은 조정 후"가 된다
+        StockSnapshot snapshot = readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> new StockSnapshot(
                 findStocks(warehouseCodes),
                 warehouseNames(),
                 stockMovementRepository.findLastAdjustments(MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO).stream()
@@ -101,7 +103,8 @@ public class StockService {
     // 재고 KPI (화면 상단 카드 4개). 검색 조건 없이 화면에 들어올 때 한 번 호출한다.
     // 범위: HQ는 전사, 지점은 자기 창고 (S1 목록과 같은 소속 격리 규칙)
     // 부족, 재고 없음은 재고 행 수로 센다 -> 카드를 눌러 목록을 상태로 필터링하면 같은 건수가 나온다
-    // 트랜잭션: 목록과 같이 Item은 트랜잭션 밖, DB 조회(재고 행, 조정 건수)만 짧은 읽기 트랜잭션
+    // 트랜잭션: 목록과 같이 Item은 트랜잭션 밖, DB 조회(재고 행, 조정 건수)만 짧은 REPEATABLE_READ 읽기 트랜잭션
+    //          (부족/재고 없음 건수와 최근 조정 건수가 같은 시점 기준이 되도록)
     public StockSummaryResponse getSummary(AuthUser loginUser) {
         // 1. 범위: 요청 창고 없이 격리 규칙만 적용 -> HQ는 빈 목록(전체), 지점은 [자기 창고]
         List<String> warehouseCodes = WarehouseAccess.resolveWarehouseCodes(loginUser, List.of());
@@ -112,23 +115,30 @@ public class StockService {
                 .map(ItemInfo::sku)
                 .collect(Collectors.toSet());
 
-        // 3. 최근 7일 기간: 조회 시각(now)을 한 번만 구해서 시작과 끝을 모두 그 시각 기준으로 정한다
-        //    시작 = now의 한국 날짜에서 6일 전 0시 (오늘 포함 7일), 끝 = now (미래 시각의 이력은 세지 않는다)
-        Instant now = Instant.now();
-        Instant from = now.atZone(TimeZones.KST).toLocalDate()
-                .minusDays(RECENT_ADJUSTMENT_DAYS - 1)
-                .atStartOfDay(TimeZones.KST)
-                .toInstant();
         // 범위는 "전체" 또는 "지점 창고 1개"뿐이다 -> 전체면 null(창고 조건 없음)
         String warehouseCode = warehouseCodes.isEmpty() ? null : warehouseCodes.getFirst();
 
-        // 4. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 최근 7일 조정 건수 (초기 재고 등록 제외)
-        SummarySnapshot snapshot = readOnly(() -> new SummarySnapshot(
-                findStocks(warehouseCodes),
-                stockMovementRepository.countBetween(
-                        MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, now, warehouseCode)));
+        // 3. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 최근 7일 조정 건수 (초기 재고 등록 제외)
+        SummarySnapshot snapshot = readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> {
+            // 3-1. 재고 행: 이 첫 쿼리에서 트랜잭션이 볼 DB 시점(스냅샷)이 정해진다
+            List<Stock> stocks = findStocks(warehouseCodes);
 
-        // 5. 카드 값 계산 (트랜잭션이 끝난 뒤 메모리에서)
+            // 3-2. 최근 7일 기간: 스냅샷이 정해진 "뒤에" 기준 시각(now)을 구한다
+            //      트랜잭션 전에 now를 구하면, now와 첫 쿼리 사이에 커밋된 조정은 재고 행에는 반영되지만
+            //      이력 시각이 now보다 늦어 건수에서 빠진다 (부족 건수는 줄었는데 조정 건수는 그대로)
+            //      스냅샷 뒤에 구하면 스냅샷에 보이는 조정은 모두 now 이전에 기록된 것이라 빠지지 않는다
+            //      시작 = now의 한국 날짜에서 6일 전 0시 (오늘 포함 7일), 끝 = now (미래 시각의 이력은 세지 않는다)
+            Instant now = Instant.now();
+            Instant from = now.atZone(TimeZones.KST).toLocalDate()
+                    .minusDays(RECENT_ADJUSTMENT_DAYS - 1)
+                    .atStartOfDay(TimeZones.KST)
+                    .toInstant();
+            long recentAdjustmentCount = stockMovementRepository.countBetween(
+                    MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, now, warehouseCode);
+            return new SummarySnapshot(stocks, recentAdjustmentCount);
+        });
+
+        // 4. 카드 값 계산 (트랜잭션이 끝난 뒤 메모리에서)
         //    총 SKU: 범위 안 재고 행의 부품 중 Item에서 활성인 부품 (여러 창고에 있어도 1개)
         long totalSkuCount = snapshot.stocks().stream()
                 .map(Stock::getSku)
@@ -226,13 +236,9 @@ public class StockService {
         return stocks.stream().filter(stock -> stock.getStatus() == status).count();
     }
 
-    // 읽기 전용 트랜잭션 안에서 work를 실행하고 결과를 돌려준다 (트랜잭션이 끝나면 커넥션을 바로 반납)
+    // 격리 수준을 정한 읽기 전용 트랜잭션 안에서 work를 실행하고 결과를 돌려준다 (트랜잭션이 끝나면 커넥션을 바로 반납)
+    // 이 클래스의 조회는 모두 여러 쿼리를 같은 시점으로 읽어야 해서 REPEATABLE_READ로 부른다
     // @Transactional을 붙인 private 메서드로는 안 된다: 같은 클래스 안의 호출은 프록시를 거치지 않아 트랜잭션이 열리지 않는다.
-    private <T> T readOnly(Supplier<T> work) {
-        return readOnly(TransactionDefinition.ISOLATION_DEFAULT, work);
-    }
-
-    // 격리 수준을 정해서 읽기 전용 트랜잭션 실행 (부품 상세는 REPEATABLE_READ)
     private <T> T readOnly(int isolationLevel, Supplier<T> work) {
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setReadOnly(true);
