@@ -487,6 +487,39 @@ class WarehouseControllerTest {
     }
 
     @Test
+    @DisplayName("여러 줄 주소로 등록한 창고는 같은 주소를 그대로 보내 수정해도 된다")
+    void multiLineAddressOnCreateAndUpdate() throws Exception {
+        String address = "서울시 중구\\n2층";  // JSON 문자열 안의 \n = 줄바꿈 (화면의 textarea 입력)
+        String id = JsonPath.read(createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST.replace("\"서울\"", "\"" + address + "\""))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.address").value("서울시 중구\n2층"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8), "$.data.id").toString();
+
+        updateWarehouse(Role.HQ_MANAGER, id, """
+                {"name": "바뀐 이름", "address": "%s"}
+                """.formatted(address))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("바뀐 이름"))
+                .andExpect(jsonPath("$.data.address").value("서울시 중구\n2층"));
+    }
+
+    @Test
+    @DisplayName("공백만 있는 주소는 등록과 수정 모두 400 (줄바꿈, 전각 공백만 있어도)")
+    void blankAddressOnCreateAndUpdate() throws Exception {
+        // JSON 문자열 안의 표기: \n = 줄바꿈, \t = 탭, \u3000 = 전각 공백
+        for (String blank : List.of("   ", " \\n ", "\\t\\n", "\\u3000")) {
+            createWarehouse(Role.HQ_MANAGER, BRANCH_REQUEST.replace("\"서울\"", "\"" + blank + "\""))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
+            updateWarehouse(Role.HQ_MANAGER, idOf("WH-BR-001"), """
+                    {"address": "%s"}
+                    """.formatted(blank))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
+        }
+    }
+
+    @Test
     @DisplayName("공급 창고를 다른 본사 창고로 바꾸면 200")
     void changeSupplyWarehouse() throws Exception {
         updateWarehouse(Role.HQ_MANAGER, idOf("WH-BR-001"), """
