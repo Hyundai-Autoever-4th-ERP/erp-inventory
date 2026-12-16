@@ -447,6 +447,54 @@ class AdjustmentControllerTest {
     // ===== 도우미 =====
 
     // 요청마다 새 요청 키 (서로 다른 조정)
+    @Test
+    @DisplayName("품번 끝 공백만 다른 두 행이 있으면 요청한 품번과 정확히 같은 행만 조정한다 (S4 리뷰와 같은 문제)")
+    void exactSkuMatch() throws Exception {
+        String spaced = PART + " ";   // 입고는 끝 공백까지 그대로 저장한다
+        insertStock(HQ, spaced, 7, 0, 0);
+        given(itemClient.findBySku(spaced)).willReturn(Optional.of(new ItemInfo(spaced, "공백 품번", "기타", true)));
+
+        adjust(Role.HQ_MANAGER, HQ, spaced, "INCREASE", 3, 7, "MISSING_INBOUND", null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.sku").value(spaced))
+                .andExpect(jsonPath("$.data.previousStock").value(7))
+                .andExpect(jsonPath("$.data.currentStock").value(10));
+        assertThat(currentStock(HQ, spaced)).isEqualTo(10);
+        assertThat(currentStock(HQ, PART)).isEqualTo(10);   // 공백 없는 행은 그대로 (setUp 값)
+        Integer movementSkus = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM stock_movements WHERE warehouse_code = ? AND sku = ?", Integer.class, HQ, PART);
+        assertThat(movementSkus).isZero();                  // 공백 없는 품번으로 이력이 남지 않는다
+    }
+
+    @Test
+    @DisplayName("창고 코드 끝 공백만 다른 두 창고가 있으면 요청한 창고와 정확히 같은 행만 조정한다")
+    void exactWarehouseCodeMatch() throws Exception {
+        String spacedHq = HQ + " ";   // 창고 등록도 끝 공백까지 그대로 저장한다
+        warehouseRepository.saveAndFlush(Warehouse.create(spacedHq, "공백 창고", WarehouseType.HQ, "서울", null));
+        insertStock(spacedHq, PART, 3, 0, 0);
+
+        adjust(Role.HQ_MANAGER, spacedHq, PART, "INCREASE", 2, 3, "MISSING_INBOUND", null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.warehouseCode").value(spacedHq))
+                .andExpect(jsonPath("$.data.currentStock").value(5));
+        assertThat(currentStock(spacedHq, PART)).isEqualTo(5);
+        assertThat(currentStock(HQ, PART)).isEqualTo(10);
+    }
+
+    @Test
+    @DisplayName("창고 코드, 품번의 공백을 지워 주지 않는다: 앞뒤 공백을 붙이면 다른 값으로 보고 기존 행은 그대로")
+    void doesNotStripCodes() throws Exception {
+        // 그런 창고가 없음 -> 조정 창고 오류 400
+        adjust(Role.HQ_MANAGER, " " + HQ, PART, "INCREASE", 1, 10, "MISSING_INBOUND", null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_ADJUSTMENT_WAREHOUSE"));
+        // Item에 없는 품번(" TEST-ADJ-A") -> 조정 부품 오류 400 (지우고 찾으면 TEST-ADJ-A가 조정됐다)
+        adjust(Role.HQ_MANAGER, HQ, " " + PART, "INCREASE", 1, 10, "MISSING_INBOUND", null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_ADJUSTMENT_ITEM"));
+        assertThat(currentStock(HQ, PART)).isEqualTo(10);
+    }
+
     private ResultActions adjust(Role role, String warehouseCode, String sku, String type, int quantity,
                                  int expectedCurrentStock, String reason, String memo) throws Exception {
         return adjustWithKey(UUID.randomUUID().toString(), role, warehouseCode, sku, type, quantity,
