@@ -49,6 +49,9 @@ public enum ErrorCode {
     RESERVATION_NOT_FOUND(HttpStatus.NOT_FOUND, "예약을 찾을 수 없습니다."),
     INVALID_RESERVATION_STATUS(HttpStatus.CONFLICT, "확정된 예약은 해제할 수 없고, 해제된 예약은 확정할 수 없습니다."),
 
+    // 안전재고 설정
+    INVALID_SAFETY_STOCK_WAREHOUSE(HttpStatus.BAD_REQUEST, "안전재고는 활성 상태 창고의 재고만 설정할 수 있습니다."),
+
     // 다른 서비스 호출
     ITEM_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "부품 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.");
 

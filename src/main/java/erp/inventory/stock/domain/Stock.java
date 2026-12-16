@@ -89,6 +89,15 @@ public class Stock {
         this.currentStock = Math.addExact(this.currentStock, quantityChange);  // int 범위를 넘으면 예외 (조용히 음수가 되지 않게)
     }
 
+    // 안전재고 설정 (S4): 현재고, 예약은 그대로. 상태(부족, 정상, 과잉)는 바뀐 값으로 다시 계산된다.
+    // 범위 검증은 요청 DTO에서 하지만, 엔티티도 음수가 되지 않게 한 번 더 막는다 (DB에도 CHECK (safety_stock >= 0))
+    public void changeSafetyStock(int safetyStock) {
+        if (safetyStock < 0) {
+            throw new IllegalArgumentException("안전재고는 0 이상이어야 합니다: " + safetyStock);
+        }
+        this.safetyStock = safetyStock;
+    }
+
     // 예약: 예약 재고 증가 (현재고는 그대로). 가용 재고만큼만 예약할 수 있다.
     public void reserve(int quantity) {
         if (quantity <= 0) {
