@@ -32,6 +32,9 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -39,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /*
  * 대시보드 재고 KPI API 테스트.
  * 범위가 항상 전사라서 시드 데이터와 함께 세어진다 -> 부족, 재고 없음, 조정은 테스트 데이터를 넣기 전과 후의 "차이"로 검증한다.
- * 총 SKU는 Item(가짜)만 보고 세므로 정확한 값으로 검증한다.
+ * 총 SKU는 Item(가짜)의 활성 부품 수를 그대로 쓰므로 정확한 값으로 검증한다.
  */
 @SpringBootTest
 @Transactional  // 각 테스트가 끝나면 롤백
@@ -67,13 +70,12 @@ class DashboardControllerTest {
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(context).build();
 
-        // 활성 부품: A, B, E (E는 재고 행이 없다). C는 비활성. A는 두 번 와도 1개로 센다
+        // Item의 활성 부품 수 (대시보드는 건수만 요청한다)
+        given(itemClient.countActive()).willReturn(3L);
+        // 재고 조회 화면 KPI 비교용 (그 API는 부품 목록을 받는다)
         given(itemClient.findAll()).willReturn(List.of(
                 new ItemInfo("TEST-DASH-A", "테스트 부품 A", "테스트", true),
-                new ItemInfo("TEST-DASH-A", "테스트 부품 A", "테스트", true),
-                new ItemInfo("TEST-DASH-B", "테스트 부품 B", "테스트", true),
-                new ItemInfo("TEST-DASH-C", "테스트 부품 C", "테스트", false),
-                new ItemInfo("TEST-DASH-E", "테스트 부품 E", "테스트", true)));
+                new ItemInfo("TEST-DASH-B", "테스트 부품 B", "테스트", true)));
 
         warehouseRepository.save(Warehouse.create(HQ, "대시보드 테스트 본사", WarehouseType.HQ, "서울", null));
         warehouseRepository.save(Warehouse.create(BRANCH, "대시보드 테스트 지점", WarehouseType.BRANCH, "서울", HQ));
@@ -81,16 +83,43 @@ class DashboardControllerTest {
     }
 
     @Test
-    @DisplayName("총 SKU는 재고 행과 상관없이 Item의 활성 부품 수다 (재고 없는 활성 부품 포함, 비활성 제외, 중복은 1개)")
+    @DisplayName("총 SKU는 Item에 활성 부품 수만 한 번 요청한 값이다 (목록을 페이지마다 읽지 않는다)")
     void totalSkuCountIsActiveItemCount() throws Exception {
-        insertStock(HQ, "TEST-DASH-A", 10, 0);
-        insertStock(BRANCH, "TEST-DASH-A", 10, 0);  // 같은 부품이 여러 창고에 있어도 1개
-        insertStock(HQ, "TEST-DASH-C", 10, 0);      // 비활성 부품
+        insertStock(HQ, "TEST-DASH-A", 10, 0);  // 재고 행과는 상관없다
 
         getKpi(Role.HQ_STAFF)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.totalSkuCount").value(3));  // A, B, E
+                .andExpect(jsonPath("$.data.totalSkuCount").value(3));
+        verify(itemClient, times(1)).countActive();
+        verify(itemClient, never()).findAll();
+    }
+
+    @Test
+    @DisplayName("활성 부품이 0개면 총 SKU는 null이 아니라 0이다")
+    void zeroActiveItems() throws Exception {
+        given(itemClient.countActive()).willReturn(0L);
+
+        getKpi(Role.HQ_STAFF)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalSkuCount").value(0));
+    }
+
+    @Test
+    @DisplayName("부족, 무재고는 품번 수다: 같은 품번이 두 창고에서 같은 상태여도 1개, 창고마다 상태가 다르면 각 카드에 1개씩")
+    void countsDistinctSkusPerStatus() throws Exception {
+        long[] before = kpiValues(Role.HQ_STAFF);
+
+        insertStock(HQ, "TEST-DASH-A", 10, 50);      // A 부족
+        insertStock(BRANCH, "TEST-DASH-A", 5, 50);   // A 부족 (다른 창고) -> 부족 카드는 A 1개
+        insertStock(HQ, "TEST-DASH-B", 0, 50);       // B 무재고
+        insertStock(BRANCH, "TEST-DASH-B", 0, 50);   // B 무재고 (다른 창고) -> 무재고 카드는 B 1개
+        insertStock(HQ, "TEST-DASH-C", 10, 50);      // C 부족
+        insertStock(BRANCH, "TEST-DASH-C", 0, 50);   // C 무재고 -> 부족, 무재고 카드에 C가 1개씩
+
+        long[] after = kpiValues(Role.HQ_STAFF);
+        assertThat(after[0] - before[0]).isEqualTo(2);  // 부족: A, C
+        assertThat(after[1] - before[1]).isEqualTo(2);  // 무재고: B, C
     }
 
     @Test
@@ -111,20 +140,20 @@ class DashboardControllerTest {
     }
 
     @Test
-    @DisplayName("부족, 무재고, 최근 7일 조정은 재고 조회 화면 KPI(HQ 사용자)와 같은 값이다 (카드 클릭 시 이동할 목록과 일치)")
-    void sameAsStockScreenKpi() throws Exception {
+    @DisplayName("재고 조회 화면 KPI와 비교: 최근 7일 조정은 같고, 부족은 대시보드는 품번 수, 재고 조회 화면은 창고별 행 수다")
+    void comparedWithStockScreenKpi() throws Exception {
+        long[] dashboardBefore = kpiValues(Role.HQ_MANAGER);
+        long[] stockScreenBefore = stockScreenValues();
+
         insertStock(HQ, "TEST-DASH-A", 10, 50);
-        insertStock(BRANCH, "TEST-DASH-B", 0, 50);
+        insertStock(BRANCH, "TEST-DASH-A", 10, 50);  // 같은 품번이 두 창고에서 부족
         insertMovement(HQ, "TEST-DASH-A", "ADJUST", "ADJ-DASH-1", Instant.now().minus(Duration.ofHours(1)));
 
-        String dashboard = body(getKpi(Role.HQ_MANAGER));
-        String stockScreen = body(mockMvc.perform(get("/api/inventory/stocks/summary")
-                .header(HttpHeaders.AUTHORIZATION, token(Role.HQ_MANAGER, "HQ"))));
-        for (String field : List.of("lowStockCount", "outOfStockCount", "recentAdjustmentCount")) {
-            assertThat(JsonPath.<Number>read(dashboard, "$.data." + field).longValue())
-                    .as(field)
-                    .isEqualTo(JsonPath.<Number>read(stockScreen, "$.data." + field).longValue());
-        }
+        long[] dashboard = kpiValues(Role.HQ_MANAGER);
+        long[] stockScreen = stockScreenValues();
+        assertThat(dashboard[0] - dashboardBefore[0]).isEqualTo(1);        // 대시보드: 품번 A 1개
+        assertThat(stockScreen[0] - stockScreenBefore[0]).isEqualTo(2);    // 재고 조회 화면: 창고별 행 2개
+        assertThat(dashboard[2]).isEqualTo(stockScreen[2]);                // 최근 7일 조정은 같은 값
     }
 
     @Test
@@ -152,7 +181,7 @@ class DashboardControllerTest {
     @DisplayName("Item 서비스 장애면 총 SKU만 null이고 나머지 카드는 정상 응답한다 (200)")
     void itemServiceUnavailable() throws Exception {
         long[] normal = kpiValues(Role.HQ_STAFF);
-        given(itemClient.findAll()).willThrow(new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE));
+        given(itemClient.countActive()).willThrow(new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE));
 
         getKpi(Role.HQ_STAFF)
                 .andExpect(status().isOk())
@@ -165,7 +194,7 @@ class DashboardControllerTest {
     @Test
     @DisplayName("Item 호출의 인증 오류(401)는 카드를 비우지 않고 그대로 401로 응답한다")
     void itemUnauthorizedPropagates() throws Exception {
-        given(itemClient.findAll()).willThrow(new BusinessException(ErrorCode.UNAUTHORIZED));
+        given(itemClient.countActive()).willThrow(new BusinessException(ErrorCode.UNAUTHORIZED));
 
         getKpi(Role.HQ_STAFF)
                 .andExpect(status().isUnauthorized())
@@ -185,7 +214,16 @@ class DashboardControllerTest {
 
     // [부족, 무재고, 최근 7일 조정]
     private long[] kpiValues(Role role) throws Exception {
-        String body = body(getKpi(role));
+        return values(body(getKpi(role)));
+    }
+
+    // 재고 조회 화면 KPI (HQ 사용자 = 전사) [부족, 무재고, 최근 7일 조정]
+    private long[] stockScreenValues() throws Exception {
+        return values(body(mockMvc.perform(get("/api/inventory/stocks/summary")
+                .header(HttpHeaders.AUTHORIZATION, token(Role.HQ_MANAGER, "HQ")))));
+    }
+
+    private static long[] values(String body) {
         return new long[]{
                 JsonPath.<Number>read(body, "$.data.lowStockCount").longValue(),
                 JsonPath.<Number>read(body, "$.data.outOfStockCount").longValue(),

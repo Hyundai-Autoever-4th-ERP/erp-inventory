@@ -159,6 +159,42 @@ class HttpItemClientTest {
     }
 
 
+    @Test
+    @DisplayName("활성 부품 수: active=true, size=1로 요청 1번만 보내고 totalElements를 쓴다 (0개면 0)")
+    void countActive() {
+        respond(200, page -> countPage("100"));
+        assertThat(client().countActive()).isEqualTo(100);
+        assertThat(requests).containsExactly("/api/v1/items?active=true&page=0&size=1");  // 페이지를 돌지 않고 1번
+        assertThat(authorizations).containsExactly(TOKEN);
+
+        respond(200, page -> countPage("0"));
+        assertThat(client().countActive()).isZero();
+    }
+
+    @Test
+    @DisplayName("활성 부품 수: totalElements가 없거나 음수, Item 오류는 503, Item 401은 401")
+    void countActiveErrors() {
+        for (String invalid : List.of("null", "-1")) {
+            respond(200, page -> countPage(invalid));
+            assertThatThrownBy(() -> client().countActive())
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ITEM_SERVICE_UNAVAILABLE);
+        }
+        respond(500, page -> "{}");
+        assertThatThrownBy(() -> client().countActive())
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ITEM_SERVICE_UNAVAILABLE);
+
+        respond(401, page -> "{\"success\": false}");
+        assertThatThrownBy(() -> client().countActive())
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.UNAUTHORIZED);
+    }
+
+
     // ===== 도우미 =====
 
     private HttpItemClient client() {
@@ -176,6 +212,14 @@ class HttpItemClientTest {
     private void respond(int status, Function<String, String> bodyByPage) {
         responseStatus = status;
         responseBody = bodyByPage;
+    }
+
+    // 활성 부품 수 요청(size=1)의 응답. totalElements만 바꾼다
+    private static String countPage(String totalElements) {
+        return """
+                {"success": true, "data": {"content": [{"id": 1, "sku": "OIL-FLT-001", "name": "오일필터", "category": "엔진/필터", "unit": "EA", "active": true}],
+                 "page": 0, "size": 1, "totalElements": %s, "totalPages": 100}, "error": null}
+                """.formatted(totalElements);
     }
 
     // Item 목록 응답 형식: {success, data: {content, page, size, totalElements, totalPages}, error}
