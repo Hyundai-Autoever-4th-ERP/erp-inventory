@@ -42,19 +42,24 @@ public class MovementController {
     // M1. 재고 이동 이력: GET /api/inventory/movements
     @Operation(summary = "재고 이동 이력 조회",
             description = """
-                    입고, 출고, 조정, 이동 이력을 기간, 창고(여러 개), 부품, 유형(여러 개), 처리 번호로 조회한다.
-                    - 기간은 한국 날짜, 시작일과 종료일 포함 최대 365일. 보내지 않으면 최근 6개월
-                    - 부품 코드, 처리 번호는 정확히 일치
-                    - HQ는 전체, 지점 사용자는 자기 창고만 (다른 창고 요청 시 403)
-                    - 정렬: 최신순 (같은 시각이면 나중에 저장된 이력이 먼저)
+                    재고 이력 화면(IV-03). 입고, 출고, 조정, 이동 이력을 통합 검색어, 기간, 창고(여러 개), 부품, 유형(여러 개), 처리 번호로 조회한다.
+                    - keyword: 부품 코드 또는 부품명 부분 일치 (대소문자 무시)
+                    - 기간은 한국 날짜, 시작일과 종료일 포함 최대 365일. 보내지 않으면 최근 30일 (종료일 30일 전 ~ 오늘)
+                    - sku(부품 코드), referenceNo(처리 번호)는 정확히 일치
+                    - HQ는 전체, 지점 사용자는 자기 창고만 (다른 창고 요청 시 403). 비활성 창고, 부품의 이력도 나온다
+                    - 정렬: sort(일시, 부품 코드, 창고 코드, 유형, 수량, 담당자 사번) + direction. 기본은 일시 내림차순.
+                      같은 값이면 최신순 (같은 시각이면 나중에 저장된 이력이 먼저)
+                    - 페이지 크기 기본 50, 최대 100. 범위를 넘는 페이지는 빈 목록 (totalPages로 마지막 페이지를 알 수 있다)
+                    - 응답에 부품명(itemName, Item 서비스), 창고명(warehouseName) 포함
                     """)
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "검색 조건 오류: "
-                    + "시작일 > 종료일, 기간 365일 초과, 날짜 형식 오류, 0001-01-01 ~ 9999-12-31 밖의 날짜, 없는 movementTypes, 목록의 빈 자리(warehouseCodes[1]만 전송 등), "
+                    + "검색어 100자 초과, 시작일 > 종료일, 기간 365일 초과, 날짜 형식 오류, 0001-01-01 ~ 9999-12-31 밖의 날짜, 없는 movementTypes, 없는 sort, direction, 목록의 빈 자리(warehouseCodes[1]만 전송 등), "
                     + "page < 0, size 범위 밖, page * size > 2147483647(INVALID_INPUT_VALUE)", content = @Content),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "토큰 없음/형식 오류(UNAUTHORIZED)", content = @Content),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "지점 사용자가 다른 창고를 요청(FORBIDDEN)", content = @Content)
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "지점 사용자가 다른 창고를 요청(FORBIDDEN)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "Item 서비스 장애(ITEM_SERVICE_UNAVAILABLE). 부품명, 통합 검색에 필요", content = @Content)
     })
     @GetMapping
     public ApiResponse<PageResponse<MovementResponse>> getMovements(
