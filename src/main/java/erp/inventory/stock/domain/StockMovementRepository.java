@@ -31,6 +31,19 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, Lo
     List<LastAdjustment> findLastAdjustments(@Param("movementType") MovementType movementType,
                                              @Param("excludedReferenceNo") String excludedReferenceNo);
 
+    // 창고 x 부품 한 쌍의 가장 최근 조정 시각 (재고 단건 S2의 "최근 조정일"). 조정 이력이 없으면 null
+    // 목록(S1)의 findLastAdjustments와 같은 규칙: 조정(ADJUST)만, 초기 재고 시드(excludedReferenceNo)는 뺀다
+    @Query("""
+            select max(m.createdAt)
+            from StockMovement m
+            where m.warehouseCode = :warehouseCode and m.sku = :sku
+              and m.movementType = :movementType and m.referenceNo <> :excludedReferenceNo
+            """)
+    Instant findLastAdjustedAt(@Param("warehouseCode") String warehouseCode,
+                               @Param("sku") String sku,
+                               @Param("movementType") MovementType movementType,
+                               @Param("excludedReferenceNo") String excludedReferenceNo);
+
     // 기간(from 이상, to 이하) 안의 이력 건수 (재고 KPI의 "최근 7일 조정")
     // warehouseCode가 null이면 전체 창고, 값이 있으면 그 창고만
     @Query("""
