@@ -7,6 +7,7 @@ import erp.inventory.global.exception.BusinessException;
 import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.global.response.PageResponse;
 import erp.inventory.global.time.TimeZones;
+import erp.inventory.stock.application.dto.DashboardStockKpiResponse;
 import erp.inventory.stock.application.dto.ItemStockResponse;
 import erp.inventory.stock.application.dto.StockResponse;
 import erp.inventory.stock.application.dto.StockSearchRequest;
@@ -115,28 +116,8 @@ public class StockService {
                 .map(ItemInfo::sku)
                 .collect(Collectors.toSet());
 
-        // 범위는 "전체" 또는 "지점 창고 1개"뿐이다 -> 전체면 null(창고 조건 없음)
-        String warehouseCode = warehouseCodes.isEmpty() ? null : warehouseCodes.getFirst();
-
         // 3. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 최근 7일 조정 건수 (초기 재고 등록 제외)
-        SummarySnapshot snapshot = readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> {
-            // 3-1. 재고 행: 이 첫 쿼리에서 트랜잭션이 볼 DB 시점(스냅샷)이 정해진다
-            List<Stock> stocks = findStocks(warehouseCodes);
-
-            // 3-2. 최근 7일 기간: 스냅샷이 정해진 "뒤에" 기준 시각(now)을 구한다
-            //      트랜잭션 전에 now를 구하면, now와 첫 쿼리 사이에 커밋된 조정은 재고 행에는 반영되지만
-            //      이력 시각이 now보다 늦어 건수에서 빠진다 (부족 건수는 줄었는데 조정 건수는 그대로)
-            //      스냅샷 뒤에 구하면 스냅샷에 보이는 조정은 모두 now 이전에 기록된 것이라 빠지지 않는다
-            //      시작 = now의 한국 날짜에서 6일 전 0시 (오늘 포함 7일), 끝 = now (미래 시각의 이력은 세지 않는다)
-            Instant now = Instant.now();
-            Instant from = now.atZone(TimeZones.KST).toLocalDate()
-                    .minusDays(RECENT_ADJUSTMENT_DAYS - 1)
-                    .atStartOfDay(TimeZones.KST)
-                    .toInstant();
-            long recentAdjustmentCount = stockMovementRepository.countBetween(
-                    MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, now, warehouseCode);
-            return new SummarySnapshot(stocks, recentAdjustmentCount);
-        });
+        SummarySnapshot snapshot = readSummarySnapshot(warehouseCodes);
 
         // 4. 카드 값 계산 (트랜잭션이 끝난 뒤 메모리에서)
         //    총 SKU: 범위 안 재고 행의 부품 중 Item에서 활성인 부품 (여러 창고에 있어도 1개)
@@ -150,6 +131,40 @@ public class StockService {
         long outOfStockCount = countByStatus(snapshot.stocks(), StockStatus.GONE);
 
         return new StockSummaryResponse(totalSkuCount, lowStockCount, outOfStockCount, snapshot.recentAdjustmentCount());
+    }
+
+    // 대시보드 재고 KPI 카드 4개 (HQ 전용 홈 화면). 범위는 항상 전사
+    // 단위는 화면 안내서(DA-01) 기준 "SKU 수"라서 재고 조회 화면 KPI(창고별 재고 행 수)와 다르다
+    // - 총 SKU: 활성 ItemMaster 수 (재고 행이 없는 활성 부품도 센다)
+    // - 부족, 무재고: 그 상태인 재고 행의 품번 수. 같은 품번이 두 창고에서 부족해도 1개
+    //   (카드를 눌러 이동한 재고 목록은 창고별 행이라 행 수가 카드 숫자보다 많을 수 있다)
+    // - 최근 7일 조정: 조정 이력 건수 (재고 조회 화면 KPI와 같은 값)
+    // Item 서비스 장애면 총 SKU만 null("—"), 나머지 3개는 정상 응답 (안내서: 장애난 카드만 "—")
+    public DashboardStockKpiResponse getDashboardKpi() {
+        // 1. 총 SKU: Item의 활성 부품 수. 트랜잭션 밖에서 호출 (응답을 기다리는 동안 DB 커넥션을 잡지 않는다)
+        Long totalSkuCount = countActiveItems();
+
+        // 2. DB 조회: 전사(빈 목록) 재고 행, 최근 7일 조정 건수
+        SummarySnapshot snapshot = readSummarySnapshot(List.of());
+
+        return new DashboardStockKpiResponse(
+                totalSkuCount,
+                countSkusByStatus(snapshot.stocks(), StockStatus.WARN),
+                countSkusByStatus(snapshot.stocks(), StockStatus.GONE),
+                snapshot.recentAdjustmentCount());
+    }
+
+    // 활성 부품 수 (Item에 건수만 요청 1번). Item 서비스 장애(503)면 null
+    // 다른 오류(예: 토큰 문제 401)는 그대로 던진다 -> 카드 하나만 비우는 건 서비스 장애일 때뿐
+    private Long countActiveItems() {
+        try {
+            return itemClient.countActive();
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.ITEM_SERVICE_UNAVAILABLE) {
+                return null;
+            }
+            throw e;
+        }
     }
 
     // S3. 부품 상세 (재고 조회 화면의 행 클릭 우측 패널)
@@ -226,10 +241,46 @@ public class StockService {
     }
 
     // 창고 목록의 재고 행 (빈 목록 = 전체 창고). 트랜잭션 안에서 부른다
+    // 재고 KPI의 DB 조회 (S1 상단 KPI, 대시보드 재고 KPI 공용)
+    // 재고 행과 최근 7일 조정 건수를 REPEATABLE_READ 읽기 트랜잭션 하나로 읽는다 -> 같은 시점 기준
+    // warehouseCodes: 빈 목록이면 전사, 아니면 지점 창고 1개
+    private SummarySnapshot readSummarySnapshot(List<String> warehouseCodes) {
+        // 범위는 "전체" 또는 "지점 창고 1개"뿐이다 -> 전체면 null(창고 조건 없음)
+        String warehouseCode = warehouseCodes.isEmpty() ? null : warehouseCodes.getFirst();
+
+        return readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> {
+            // 1. 재고 행: 이 첫 쿼리에서 트랜잭션이 볼 DB 시점(스냅샷)이 정해진다
+            List<Stock> stocks = findStocks(warehouseCodes);
+
+            // 2. 최근 7일 기간: 스냅샷이 정해진 "뒤에" 기준 시각(now)을 구한다
+            //      트랜잭션 전에 now를 구하면, now와 첫 쿼리 사이에 커밋된 조정은 재고 행에는 반영되지만
+            //      이력 시각이 now보다 늦어 건수에서 빠진다 (부족 건수는 줄었는데 조정 건수는 그대로)
+            //      스냅샷 뒤에 구하면 스냅샷에 보이는 조정은 모두 now 이전에 기록된 것이라 빠지지 않는다
+            //      시작 = now의 한국 날짜에서 6일 전 0시 (오늘 포함 7일), 끝 = now (미래 시각의 이력은 세지 않는다)
+            Instant now = Instant.now();
+            Instant from = now.atZone(TimeZones.KST).toLocalDate()
+                    .minusDays(RECENT_ADJUSTMENT_DAYS - 1)
+                    .atStartOfDay(TimeZones.KST)
+                    .toInstant();
+            long recentAdjustmentCount = stockMovementRepository.countBetween(
+                    MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, now, warehouseCode);
+            return new SummarySnapshot(stocks, recentAdjustmentCount);
+        });
+    }
+
     private List<Stock> findStocks(List<String> warehouseCodes) {
         return warehouseCodes.isEmpty()
                 ? stockRepository.findAll()
                 : stockRepository.findAllByWarehouseCodeIn(warehouseCodes);
+    }
+
+    // 그 상태인 재고 행의 품번 수 (같은 품번이 여러 창고에서 그 상태여도 1개). 대시보드용
+    private static long countSkusByStatus(List<Stock> stocks, StockStatus status) {
+        return stocks.stream()
+                .filter(stock -> stock.getStatus() == status)
+                .map(Stock::getSku)
+                .distinct()
+                .count();
     }
 
     private static long countByStatus(List<Stock> stocks, StockStatus status) {

@@ -60,6 +60,11 @@ public class FixedItemClient implements ItemClient {
     );
 
     @Override
+    public long countActive() {
+        return ITEMS.stream().filter(ItemInfo::active).count();
+    }
+
+    @Override
     public List<ItemInfo> findAll() {
         return ITEMS;
     }

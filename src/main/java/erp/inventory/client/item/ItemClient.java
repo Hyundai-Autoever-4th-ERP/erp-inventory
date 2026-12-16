@@ -15,4 +15,7 @@ public interface ItemClient {
 
     // 품번 하나 (활성, 비활성 모두). Item에 없으면 빈 Optional. 부품 상세처럼 한 품번만 필요할 때 쓴다
     Optional<ItemInfo> findBySku(String sku);
+
+    // 활성 부품 수. Item에 건수만 한 번 요청한다 (목록을 여러 페이지로 나눠 읽으면 페이지 사이에 바뀐 값이 섞인다)
+    long countActive();
 }
