@@ -39,6 +39,7 @@ class WarehouseConcurrencyTest {
 
     private static final String HQ_CODE = "WH-HQ-901";
     private static final String BRANCH_CODE = "WH-BR-901";
+    private static final String HQ_CODE_2 = "WH-HQ-902";
 
     @Autowired
     private WarehouseService warehouseService;
@@ -54,6 +55,7 @@ class WarehouseConcurrencyTest {
 
     private Long hqId;
     private Long branchId;
+    private Long hqId2;
 
     @BeforeEach
     void setUp() {
@@ -63,6 +65,9 @@ class WarehouseConcurrencyTest {
         branchId = warehouseService.createWarehouse(new WarehouseCreateRequest(
                 BRANCH_CODE, "테스트 지점", WarehouseType.BRANCH, "서울", HQ_CODE)).id();
         warehouseService.updateWarehouse(branchId, new WarehouseUpdateRequest(null, null, null, false));
+        // 두 번째 본사 (마지막 활성 본사 검사의 동시성 테스트용)
+        hqId2 = warehouseService.createWarehouse(new WarehouseCreateRequest(
+                HQ_CODE_2, "테스트 본사2", WarehouseType.HQ, "부산", null)).id();
     }
 
     @AfterEach
@@ -71,6 +76,7 @@ class WarehouseConcurrencyTest {
         // 지점이 본사 코드를 참조(FK)하므로 지점부터 지운다.
         warehouseRepository.findByCode(BRANCH_CODE).ifPresent(warehouseRepository::delete);
         warehouseRepository.findByCode(HQ_CODE).ifPresent(warehouseRepository::delete);
+        warehouseRepository.findByCode(HQ_CODE_2).ifPresent(warehouseRepository::delete);
     }
 
     @Test
@@ -124,6 +130,51 @@ class WarehouseConcurrencyTest {
         Warehouse branch = warehouseRepository.findById(branchId).orElseThrow();
         assertThat(hq.isActive()).isFalse();
         assertThat(branch.isActive()).isFalse();
+    }
+
+    @Test
+    @DisplayName("서로 다른 본사 창고 두 곳의 비활성화가 동시에 오면 차례로 처리된다 (마지막 활성 본사가 꺼지는 것 방지)")
+    void deactivateTwoHqWarehousesConcurrently() throws Exception {
+        Future<?> requestB = transactionTemplate.execute(status -> {
+            // 요청 A: 본사 1 비활성화. 활성 본사 목록 전체를 잠근 채 아직 커밋 전
+            warehouseService.updateWarehouse(hqId, new WarehouseUpdateRequest(null, null, null, false));
+
+            // 요청 B: 다른 본사(본사 2) 비활성화 (다른 스레드)
+            Future<?> future = executor.submit(() ->
+                    warehouseService.updateWarehouse(hqId2, new WarehouseUpdateRequest(null, null, null, false)));
+
+            sleep(500);
+            // B는 본사 목록 락 때문에 기다리는 중. 기다리지 않으면 둘이 동시에 "다른 활성 본사가 있다"고 보고
+            // 남은 본사 두 곳을 모두 끌 수 있다
+            assertThat(future.isDone()).isFalse();
+
+            return future;
+        });  // 여기서 A 커밋 -> B는 A가 끈 결과를 보고 검사한다
+
+        requestB.get(5, TimeUnit.SECONDS);  // 시드 본사들이 활성이라 B도 성공
+
+        assertThat(warehouseRepository.findById(hqId).orElseThrow().isActive()).isFalse();
+        assertThat(warehouseRepository.findById(hqId2).orElseThrow().isActive()).isFalse();
+    }
+
+    @Test
+    @DisplayName("본사 비활성화가 진행 중이어도 지점 비활성화는 본사 목록 락을 기다리지 않는다 (데드락 방지)")
+    void deactivateBranchDoesNotWaitForHqList() throws Exception {
+        transactionTemplate.executeWithoutResult(status -> {
+            // 요청 A: 본사 2 비활성화. 활성 본사 목록 전체를 잠근 채 아직 커밋 전
+            warehouseService.updateWarehouse(hqId2, new WarehouseUpdateRequest(null, null, null, false));
+
+            // 요청 B: 지점 비활성화 (다른 스레드). 지점 행만 잠그므로 A를 기다리지 않고 끝나야 한다
+            // (지점 수정은 "지점 -> 공급 본사" 순서로 잠근다. 지점 비활성화가 본사 목록부터 잠그면 순서가 엇갈려 데드락 위험)
+            Future<?> future = executor.submit(() ->
+                    warehouseService.updateWarehouse(branchId, new WarehouseUpdateRequest(null, null, null, false)));
+
+            try {
+                future.get(3, TimeUnit.SECONDS);  // A가 커밋하기 전에 끝난다
+            } catch (Exception e) {
+                throw new IllegalStateException("지점 비활성화가 본사 비활성화를 기다렸다", e);
+            }
+        });
     }
 
     // Thread.sleep의 checked 예외를 감싸는 도우미 (람다 안에서 쓰기 위해)

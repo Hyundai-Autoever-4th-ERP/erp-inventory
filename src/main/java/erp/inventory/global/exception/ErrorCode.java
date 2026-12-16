@@ -21,9 +21,10 @@ public enum ErrorCode {
 
     // 창고
     WAREHOUSE_NOT_FOUND(HttpStatus.NOT_FOUND, "창고를 찾을 수 없습니다."),
-    DUPLICATE_WAREHOUSE_CODE(HttpStatus.CONFLICT, "이미 사용 중인 창고 코드입니다."),
+    DUPLICATE_WAREHOUSE_CODE(HttpStatus.BAD_REQUEST, "이미 사용 중인 창고 코드입니다."),  // 화면 안내서: 400 + 입력 칸 아래 에러
     INVALID_SUPPLY_WAREHOUSE(HttpStatus.BAD_REQUEST, "공급 창고 지정이 올바르지 않습니다."),
     WAREHOUSE_IN_USE(HttpStatus.CONFLICT, "활성 지점 창고에 공급 중인 창고는 비활성화할 수 없습니다."),
+    LAST_ACTIVE_HQ_WAREHOUSE(HttpStatus.CONFLICT, "마지막 활성 본사 창고는 비활성화할 수 없습니다."),
 
     // 재고
     STOCK_NOT_FOUND(HttpStatus.NOT_FOUND, "재고를 찾을 수 없습니다."),
