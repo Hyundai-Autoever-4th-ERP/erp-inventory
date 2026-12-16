@@ -16,6 +16,7 @@ import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /*
  * 빈 번호 배열 형식(name[]=A&name[]=B)을 반복 형식(name=A&name=B)으로 바꿔서 컨트롤러에 넘긴다.
@@ -25,18 +26,30 @@ import java.util.Map;
  * -> 창고 코드 "A,B"는 없으므로 오류 없이 0건이 조회된다 (화면에서 창고를 2개 고르면 빈 목록)
  * 그래서 컨트롤러에 가기 전에 이름 끝의 []를 떼고 같은 이름의 값끼리 합친다.
  * (필터는 Spring MVC보다 먼저, 모든 요청에 실행된다. []가 없는 요청은 그대로 넘긴다)
+ *
+ * 합치기 전의 원래 이름은 요청 속성(ORIGINAL_PARAMETER_NAMES)에 남긴다:
+ * IndexedParameterInterceptor가 원래 이름으로 형식을 검사해야 movementTypes[0]과 movementTypes[] 섞기,
+ * warehouseCodes[0][] 같은 잘못된 이름을 합친 뒤의 이름에 가려지지 않고 400으로 막을 수 있다.
  */
 @Component
 public class EmptyIndexParameterFilter extends OncePerRequestFilter {
 
     private static final String EMPTY_INDEX = "[]";
 
+    // 합치기 전 원래 파라미터 이름 목록을 담는 요청 속성 이름
+    public static final String ORIGINAL_PARAMETER_NAMES = EmptyIndexParameterFilter.class.getName() + ".originalNames";
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         boolean hasEmptyIndex = request.getParameterMap().keySet().stream()
                 .anyMatch(name -> name.endsWith(EMPTY_INDEX));
-        chain.doFilter(hasEmptyIndex ? new MergedParameterRequest(request) : request, response);
+        if (!hasEmptyIndex) {
+            chain.doFilter(request, response);
+            return;
+        }
+        request.setAttribute(ORIGINAL_PARAMETER_NAMES, Set.copyOf(request.getParameterMap().keySet()));
+        chain.doFilter(new MergedParameterRequest(request), response);
     }
 
     // 파라미터만 바꾼 요청 (나머지 헤더, 본문 등은 원래 요청 그대로)
