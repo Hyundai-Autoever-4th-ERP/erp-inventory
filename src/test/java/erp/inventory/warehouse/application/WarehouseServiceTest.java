@@ -3,6 +3,7 @@ package erp.inventory.warehouse.application;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import erp.inventory.warehouse.application.dto.WarehouseResponse;
+import erp.inventory.warehouse.application.dto.WarehouseSearchRequest;
 import erp.inventory.warehouse.domain.WarehouseType;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -23,7 +24,7 @@ class WarehouseServiceTest {
     @Test
     @DisplayName("창고 목록을 응답 DTO로 변환해 반환한다")
     void getWarehouses() {
-        List<WarehouseResponse> warehouses = warehouseService.getWarehouses();
+        List<WarehouseResponse> warehouses = warehouseService.getWarehouses(WarehouseSearchRequest.all());
 
         // 본사 창고: 유형이 HQ이고, 공급 창고가 없다.
         WarehouseResponse hq = findByCode(warehouses, "WH-HQ-001");
