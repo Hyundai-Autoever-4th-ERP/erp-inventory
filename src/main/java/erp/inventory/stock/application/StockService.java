@@ -180,10 +180,14 @@ public class StockService {
 
     // S2. 재고 단건 (재고 id로 한 행). 응답은 재고 목록(S1)의 한 행과 같은 형식
     // 화면이나 다른 서비스가 목록에서 받은 id로 그 행의 최신 값만 다시 읽을 때 쓴다.
-    // 트랜잭션: DB 조회(재고, 창고명, 최근 조정일)만 짧은 읽기 트랜잭션, Item 호출은 그 뒤에 (응답을 기다리는 동안 커넥션을 잡지 않는다)
+    // 트랜잭션: DB 조회(재고, 창고명, 최근 조정일)는 REPEATABLE_READ 읽기 트랜잭션 하나로 같은 시점을 보고,
+    //          Item 호출은 그 트랜잭션이 끝난 뒤에 한다 (응답을 기다리는 동안 커넥션을 잡지 않는다. S3와 같은 방식)
     public StockResponse getStock(AuthUser loginUser, Long stockId) {
         // 1. DB 조회. 없는 id면 404
-        StockRowSnapshot snapshot = readOnly(() -> stockRepository.findById(stockId)
+        //    기본 격리 수준(READ COMMITTED)은 쿼리마다 그 순간에 커밋된 데이터를 본다.
+        //    -> 재고를 읽은 뒤 조정이 커밋되면 "현재고는 조정 전, 최근 조정일은 조정 후"처럼 시점이 섞인다 (리뷰에서 재현)
+        //    REPEATABLE_READ는 첫 쿼리 시점의 스냅샷을 끝까지 보므로 수량, 상태, 최근 조정일이 같은 시점이 된다
+        StockRowSnapshot snapshot = readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> stockRepository.findById(stockId)
                 .map(stock -> new StockRowSnapshot(
                         stock,
                         warehouseRepository.findByCode(stock.getWarehouseCode()).map(Warehouse::getName).orElse(null),
