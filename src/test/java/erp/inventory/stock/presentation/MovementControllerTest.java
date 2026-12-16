@@ -225,11 +225,34 @@ class MovementControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(2));   // ②⑤
 
-        // LIKE 특수 문자는 글자 그대로: _가 아무 글자 하나(-)와 맞으면 5건이 나온다
-        for (String keyword : new String[]{"TEST_PART", "%25", "%5C"}) {   // TEST_PART, %, \ (URL 인코딩)
-            getMovements(Role.HQ_STAFF, "HQ", "?keyword=" + keyword + MARCH_TO_APRIL)
+    }
+
+    @Test
+    @DisplayName("검색어의 LIKE 특수 문자(%, _, \\)는 글자 그대로 찾는다: 그 문자가 들어간 품번 한 건만")
+    void keywordSpecialCharactersAreLiteral() throws Exception {
+        // 특수 문자가 들어간 품번 3개 + 특수 문자가 없는 품번(setUp의 TEST-PART-A, B)
+        // 이스케이프하지 않으면 %, _는 모든 품번과 맞아 여러 건이 나오고, \는 다른 품번(TEST%PCT)이 나온다
+        String[][] cases = {
+                {"%", "TEST%PCT"},
+                {"_", "TEST_UND"},
+                {"\\", "TEST\\BSL"},
+        };
+        for (String[] c : cases) {
+            insertStock(HQ, c[1]);
+            insertMovement(HQ, c[1], 1, "ADJUST", "ADJ-LIKE-" + c[1], "HQ001", kst("2026-03-15T10:00"));
+        }
+
+        for (String[] c : cases) {
+            // get(URL + 쿼리)는 URL을 한 번 더 인코딩해서 %25가 글자 "%25"로 바인딩된다
+            // -> param()으로 원문을 넘긴다 (MockMvc가 그대로 파라미터 값으로 넣는다)
+            mockMvc.perform(get(URL)
+                            .param("keyword", c[0])
+                            .param("from", "2026-03-01")
+                            .param("to", "2026-04-30")
+                            .header(HttpHeaders.AUTHORIZATION, token(Role.HQ_STAFF, "HQ")))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.totalElements").value(0));
+                    .andExpect(jsonPath("$.data.totalElements").value(1))
+                    .andExpect(jsonPath("$.data.content[0].sku").value(c[1]));
         }
     }
 
@@ -253,6 +276,40 @@ class MovementControllerTest {
                 "SO-M1-001", "SO-M1-002", "PO-M1-001", "SO-M1-001", "INITIAL-STOCK");   // ③ 다음 본사 ⑤④②①
         // 방향만 보내면 일시 기준
         expectOrder(base + "&direction=ASC", "INITIAL-STOCK", "SO-M1-001", "PO-M1-001", "SO-M1-002");
+    }
+
+    @Test
+    @DisplayName("같은 시각의 이력: 일시 정렬은 저장 순서도 같은 방향, 다른 기준은 나중에 저장된 이력이 먼저")
+    void sameTimeOrder() throws Exception {
+        // 정렬 값이 같으면 DB는 보통 저장된 자리 순서대로 돌려준다.
+        // 그래서 기대하는 순서와 "반대로" 저장해야 ORDER BY에서 id가 빠졌을 때 테스트가 실패한다 (일부러 빼 보고 확인함)
+
+        // 1) 일시 정렬: 같은 시각의 두 건. FIRST가 먼저 저장된 이력(id가 작다)
+        //    기대 순서(오름차순 FIRST -> SECOND)와 반대로, id가 큰 SECOND를 먼저 넣는다
+        Long firstId = jdbcTemplate.queryForObject(
+                "SELECT nextval(pg_get_serial_sequence('stock_movements', 'id'))", Long.class);
+        Long secondId = jdbcTemplate.queryForObject(
+                "SELECT nextval(pg_get_serial_sequence('stock_movements', 'id'))", Long.class);
+        OffsetDateTime sameTime = kst("2026-05-10T10:00");
+        insertMovementWithId(secondId, HQ, "TEST-PART-C", 7, "ADJ-SAME-SECOND", sameTime);
+        insertMovementWithId(firstId, HQ, "TEST-PART-C", 3, "ADJ-SAME-FIRST", sameTime);
+        String base = "?warehouseCodes=" + HQ + "&from=2026-05-10&to=2026-05-10";
+
+        // 일시 오름차순 = 저장된 순서, 내림차순 = 정확히 그 반대
+        expectOrder(base + "&sort=CREATED_AT&direction=ASC", "ADJ-SAME-FIRST", "ADJ-SAME-SECOND");
+        expectOrder(base + "&sort=CREATED_AT&direction=DESC", "ADJ-SAME-SECOND", "ADJ-SAME-FIRST");
+        // 페이지를 나눠도 겹치거나 빠지지 않는다 (size=1)
+        expectOrder(base + "&sort=CREATED_AT&direction=ASC&size=1&page=0", "ADJ-SAME-FIRST");
+        expectOrder(base + "&sort=CREATED_AT&direction=ASC&size=1&page=1", "ADJ-SAME-SECOND");
+
+        // 2) 다른 기준: 부품 코드와 시각이 모두 같으면 방향과 상관없이 나중에 저장된 이력(id가 큰 쪽)이 먼저
+        //    기대 순서(SECOND -> FIRST)와 반대로, FIRST부터 넣는다
+        OffsetDateTime otherTime = kst("2026-05-11T10:00");
+        insertMovement(HQ, "TEST-PART-B", 3, "ADJUST", "ADJ-TIE-FIRST", "HQ001", otherTime);
+        insertMovement(HQ, "TEST-PART-B", 7, "ADJUST", "ADJ-TIE-SECOND", "HQ001", otherTime);
+        String otherDay = "?warehouseCodes=" + HQ + "&from=2026-05-11&to=2026-05-11";
+        expectOrder(otherDay + "&sort=SKU&direction=ASC", "ADJ-TIE-SECOND", "ADJ-TIE-FIRST");
+        expectOrder(otherDay + "&sort=SKU&direction=DESC", "ADJ-TIE-SECOND", "ADJ-TIE-FIRST");
     }
 
     @Test
@@ -423,6 +480,16 @@ class MovementControllerTest {
                 INSERT INTO stocks (sku, warehouse_code, current_stock, reserved_stock, safety_stock)
                 VALUES (?, ?, 0, 0, 0)
                 """, sku, warehouseCode);
+    }
+
+    // id를 정해서 넣는 조정 이력 (같은 시각 정렬 테스트용). id는 시퀀스에서 받은 값이라 다른 이력과 겹치지 않는다
+    private void insertMovementWithId(Long id, String warehouseCode, String sku, int quantityChange,
+                                      String referenceNo, OffsetDateTime createdAt) {
+        jdbcTemplate.update("""
+                INSERT INTO stock_movements
+                    (id, sku, warehouse_code, quantity_change, movement_type, reference_no, performed_by, created_at)
+                VALUES (?, ?, ?, ?, 'ADJUST', ?, 'HQ001', ?)
+                """, id, sku, warehouseCode, quantityChange, referenceNo, createdAt);
     }
 
     // 이력 직접 생성 (기록 시각을 정해서 넣기 위해 SQL로)
