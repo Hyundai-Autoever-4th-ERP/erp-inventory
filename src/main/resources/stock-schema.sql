@@ -121,9 +121,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_stock_movements_outbound_reference_sku
 CREATE INDEX IF NOT EXISTS idx_stock_movements_sku_created_at
     ON stock_movements (sku, created_at);
 
--- 재고 이력 화면(IV-03): 창고 + 기간 조회용 (화면 안내서: 일시 + 창고 복합 인덱스 권장)
--- WHERE warehouse_code IN (...) AND created_at >= ? AND created_at < ? ORDER BY created_at DESC
--- 같음(IN) 조건 컬럼을 앞에, 범위 조건 컬럼을 뒤에 둔다 -> 창고별로 기간 범위만 읽고 정렬도 인덱스 순서로 끝난다
+-- 재고 이력 화면(IV-03): 창고 코드와 조회 기간으로 읽을 범위를 좁힌다 (화면 안내서: 일시 + 창고 복합 인덱스 권장)
+-- WHERE warehouse_code IN (...) AND created_at >= ? AND created_at < ?
+-- 같음(IN) 조건 컬럼을 앞에, 범위 조건 컬럼을 뒤에 둔다 -> 창고마다 그 기간의 행만 읽는다
+-- 정렬(ORDER BY created_at DESC, id DESC)은 따로 실행된다: 인덱스가 창고별로 묶여 있어서
+-- 여러 창고를 합친 전체 시간순은 인덱스 순서와 다르고, 같은 시각을 가르는 id도 인덱스에 없다
+-- 창고를 고르지 않은 본사 조회(전체 창고)는 이 인덱스를 쓰지 않는다 (이력 양이 적어 기간 조건으로 전체를 읽어도 충분)
 CREATE INDEX IF NOT EXISTS idx_stock_movements_warehouse_created_at
     ON stock_movements (warehouse_code, created_at);
 

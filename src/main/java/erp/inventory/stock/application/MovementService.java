@@ -109,9 +109,13 @@ public class MovementService {
                 .collect(Collectors.toSet());
     }
 
-    // 정렬 기준 -> ORDER BY. 같은 값이면 최신순(일시 내림차순, 같은 시각이면 id 역순)으로 고정
-    // (id는 유일하므로 순서가 항상 하나로 정해진다 -> 페이지가 바뀌어도 행이 흔들리거나 겹치지 않는다)
-    // 예: sort=QUANTITY, direction=ASC -> ORDER BY quantity_change ASC, created_at DESC, id DESC
+    // 정렬 기준 -> ORDER BY. 마지막에 항상 id를 붙여 순서를 하나로 고정한다
+    // (id는 유일하므로 페이지가 바뀌어도 행이 흔들리거나 겹치지 않는다)
+    // - 일시 정렬: id도 같은 방향. 오름차순은 저장된 순서 그대로, 내림차순은 정확히 그 반대
+    //   (한 번에 여러 부품을 처리해 같은 시각이 되어도, 오름차순이면 처리한 순서대로 보인다)
+    //   예: direction=ASC -> ORDER BY created_at ASC, id ASC
+    // - 다른 기준: 같은 값이면 최신순 (일시 내림차순, 같은 시각이면 id 역순)
+    //   예: sort=QUANTITY, direction=ASC -> ORDER BY quantity_change ASC, created_at DESC, id DESC
     private static Sort toSort(MovementSort sort, Sort.Direction direction) {
         if (sort == MovementSort.CREATED_AT) {
             return Sort.by(direction, "createdAt", "id");  // 일시 정렬은 id도 같은 방향 (기본: 최신순)
