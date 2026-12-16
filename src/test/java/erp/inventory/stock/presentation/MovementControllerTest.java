@@ -1,6 +1,10 @@
 package erp.inventory.stock.presentation;
 
+import erp.inventory.client.item.ItemClient;
+import erp.inventory.client.item.ItemInfo;
 import erp.inventory.global.auth.Role;
+import erp.inventory.global.exception.BusinessException;
+import erp.inventory.global.exception.ErrorCode;
 import erp.inventory.global.time.TimeZones;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
@@ -12,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -21,7 +26,9 @@ import org.springframework.web.context.WebApplicationContext;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.Base64;
+import java.util.List;
 
+import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -37,6 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   ③ 03-12 14:00  BR  A   +10  INBOUND   SO-M1-001  (②가 지점에 도착)
  *   ④ 03-31 23:30  HQ  B   +50  INBOUND   PO-M1-001
  *   ⑤ 04-01 00:30  HQ  A    -5  OUTBOUND  SO-M1-002  (UTC로는 03-31 15:30 -> 한국 날짜로는 04-01)
+ * 부품명 (가짜 Item): A "브레이크 패드 (앞)", B "엔진오일 필터"(비활성 부품), C는 Item에 없음
  * @Transactional: 테스트가 끝나면 롤백 -> 만든 데이터는 남지 않는다.
  */
 @SpringBootTest
@@ -57,11 +65,19 @@ class MovementControllerTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    // 실제 Item 서비스 대신 가짜 부품 목록을 돌려준다 (테스트에는 Item 서비스가 없다)
+    @MockitoBean
+    private ItemClient itemClient;
+
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(context).build();
+
+        given(itemClient.findAll()).willReturn(List.of(
+                new ItemInfo("TEST-PART-A", "브레이크 패드 (앞)", "제동", true),
+                new ItemInfo("TEST-PART-B", "엔진오일 필터", "엔진", false)));  // 비활성 부품도 Item 목록에 있다
 
         warehouseRepository.save(Warehouse.create(HQ, "이력조회 테스트 본사", WarehouseType.HQ, "서울", null));
         warehouseRepository.save(Warehouse.create(BRANCH, "이력조회 테스트 지점", WarehouseType.BRANCH, "서울", HQ));
@@ -88,7 +104,9 @@ class MovementControllerTest {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.totalElements").value(4))                // ①②④⑤
                 .andExpect(jsonPath("$.data.content[0].sku").value("TEST-PART-A"))   // ⑤ 가장 최근
+                .andExpect(jsonPath("$.data.content[0].itemName").value("브레이크 패드 (앞)"))
                 .andExpect(jsonPath("$.data.content[0].warehouseCode").value(HQ))
+                .andExpect(jsonPath("$.data.content[0].warehouseName").value("이력조회 테스트 본사"))
                 .andExpect(jsonPath("$.data.content[0].movementType").value("OUTBOUND"))
                 .andExpect(jsonPath("$.data.content[0].quantityChange").value(-5))
                 .andExpect(jsonPath("$.data.content[0].referenceNo").value("SO-M1-002"))
@@ -163,17 +181,104 @@ class MovementControllerTest {
     }
 
     @Test
-    @DisplayName("기간을 보내지 않으면 최근 6개월만 조회한다")
-    void defaultPeriodIsRecentSixMonths() throws Exception {
-        // 실행 날짜와 관계없이 성립하도록 지금을 기준으로 넣는다
+    @DisplayName("기간을 보내지 않으면 최근 30일(30일 전 ~ 오늘), 페이지 크기는 50 (화면 기본값)")
+    void defaultPeriodIsRecent30Days() throws Exception {
+        // 실행 날짜와 관계없이 성립하도록 지금을 기준으로 넣는다 (30일 전은 날짜 단위라 시각과 상관없이 포함)
         OffsetDateTime now = OffsetDateTime.now(TimeZones.KST);
-        insertMovement(HQ, "TEST-PART-C", 1, "ADJUST", "ADJ-OLD", "HQ001", now.minusMonths(7));
-        insertMovement(HQ, "TEST-PART-C", 2, "ADJUST", "ADJ-RECENT", "HQ001", now.minusDays(1));
+        insertMovement(HQ, "TEST-PART-C", 1, "ADJUST", "ADJ-31DAYS", "HQ001", now.minusDays(31));
+        insertMovement(HQ, "TEST-PART-C", 2, "ADJUST", "ADJ-30DAYS", "HQ001", now.minusDays(30));
+        insertMovement(HQ, "TEST-PART-C", 3, "ADJUST", "ADJ-RECENT", "HQ001", now.minusDays(1));
 
         getMovements(Role.HQ_STAFF, "HQ", "?sku=TEST-PART-C")
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.size").value(50))
+                .andExpect(jsonPath("$.data.totalElements").value(2))
+                .andExpect(jsonPath("$.data.content[0].referenceNo").value("ADJ-RECENT"))
+                .andExpect(jsonPath("$.data.content[1].referenceNo").value("ADJ-30DAYS"))
+                .andExpect(jsonPath("$.data.content[0].itemName").doesNotExist());  // Item에 없는 부품은 이름 null
+    }
+
+    @Test
+    @DisplayName("통합 검색: 부품 코드 부분 일치(대소문자 무시) 또는 부품명 부분 일치. %, _는 글자 그대로 찾는다")
+    void keywordSearch() throws Exception {
+        // 부품명 "브레이크 패드 (앞)" -> A의 이력 (본사 + 지점)
+        getMovements(Role.HQ_STAFF, "HQ", "?keyword=패드" + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(4));   // ①②③⑤
+
+        // 비활성 부품의 이름으로도 찾는다 (B "엔진오일 필터")
+        getMovements(Role.HQ_STAFF, "HQ", "?keyword=필터" + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(1))
-                .andExpect(jsonPath("$.data.content[0].referenceNo").value("ADJ-RECENT"));
+                .andExpect(jsonPath("$.data.content[0].itemName").value("엔진오일 필터"));  // ④
+
+        // 부품 코드 부분 일치, 대소문자 무시
+        getMovements(Role.HQ_STAFF, "HQ", "?keyword=part-b" + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1));   // ④
+        getMovements(Role.HQ_STAFF, "HQ", "?keyword=TEST-PART" + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(5));
+
+        // 다른 조건과 함께 (AND): 패드 + 출고
+        getMovements(Role.HQ_STAFF, "HQ", "?keyword=패드&movementTypes=OUTBOUND" + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));   // ②⑤
+
+        // LIKE 특수 문자는 글자 그대로: _가 아무 글자 하나(-)와 맞으면 5건이 나온다
+        for (String keyword : new String[]{"TEST_PART", "%25", "%5C"}) {   // TEST_PART, %, \ (URL 인코딩)
+            getMovements(Role.HQ_STAFF, "HQ", "?keyword=" + keyword + MARCH_TO_APRIL)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.totalElements").value(0));
+        }
+    }
+
+    @Test
+    @DisplayName("컬럼 정렬: 정렬 기준과 방향을 고를 수 있고, 같은 값이면 최신순")
+    void sortByColumn() throws Exception {
+        // 본사 창고: ① +100 SYSTEM ADJUST, ② -10 HQ001 OUTBOUND, ④ +50 HQ002 INBOUND(B), ⑤ -5 HQ001 OUTBOUND
+        String base = "?warehouseCodes=" + HQ + MARCH_TO_APRIL;
+        expectOrder(base + "&sort=QUANTITY&direction=ASC", "SO-M1-001", "SO-M1-002", "PO-M1-001", "INITIAL-STOCK");
+        expectOrder(base + "&sort=QUANTITY&direction=DESC", "INITIAL-STOCK", "PO-M1-001", "SO-M1-002", "SO-M1-001");
+        expectOrder(base + "&sort=CREATED_AT&direction=ASC", "INITIAL-STOCK", "SO-M1-001", "PO-M1-001", "SO-M1-002");
+        // 같은 부품(A)끼리는 최신순: ⑤ ② ①
+        expectOrder(base + "&sort=SKU&direction=ASC", "SO-M1-002", "SO-M1-001", "INITIAL-STOCK", "PO-M1-001");
+        expectOrder(base + "&sort=SKU&direction=DESC", "PO-M1-001", "SO-M1-002", "SO-M1-001", "INITIAL-STOCK");
+        // 유형은 코드 글자 순 (ADJUST < INBOUND < OUTBOUND)
+        expectOrder(base + "&sort=MOVEMENT_TYPE&direction=ASC", "INITIAL-STOCK", "PO-M1-001", "SO-M1-002", "SO-M1-001");
+        // 담당자는 사번 순 (HQ001 < HQ002 < SYSTEM)
+        expectOrder(base + "&sort=PERFORMED_BY&direction=ASC", "SO-M1-002", "SO-M1-001", "PO-M1-001", "INITIAL-STOCK");
+        // 창고는 창고 코드 순 (WH-BR-905 < WH-HQ-905)
+        expectOrder("?warehouseCodes=" + HQ + "," + BRANCH + "&sort=WAREHOUSE&direction=ASC" + MARCH_TO_APRIL,
+                "SO-M1-001", "SO-M1-002", "PO-M1-001", "SO-M1-001", "INITIAL-STOCK");   // ③ 다음 본사 ⑤④②①
+        // 방향만 보내면 일시 기준
+        expectOrder(base + "&direction=ASC", "INITIAL-STOCK", "SO-M1-001", "PO-M1-001", "SO-M1-002");
+    }
+
+    @Test
+    @DisplayName("비활성 창고, 비활성 부품의 이력도 이름과 함께 정상 표시한다 (이력은 과거 사실)")
+    void inactiveWarehouseAndItemAreShown() throws Exception {
+        Warehouse branch = warehouseRepository.findByCode(BRANCH).orElseThrow();
+        branch.deactivate();
+        warehouseRepository.flush();
+
+        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + BRANCH + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))   // ③
+                .andExpect(jsonPath("$.data.content[0].warehouseName").value("이력조회 테스트 지점"));
+        getMovements(Role.HQ_STAFF, "HQ", "?sku=TEST-PART-B" + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].itemName").value("엔진오일 필터"));   // 비활성 부품
+    }
+
+    @Test
+    @DisplayName("Item 서비스 장애면 503 ITEM_SERVICE_UNAVAILABLE (부품명, 통합 검색에 필요)")
+    void itemServiceUnavailable() throws Exception {
+        given(itemClient.findAll()).willThrow(new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE));
+
+        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + HQ + MARCH_TO_APRIL)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("ITEM_SERVICE_UNAVAILABLE"));
     }
 
     @Test
@@ -268,7 +373,10 @@ class MovementControllerTest {
                 "?movementTypes=INBOUND,XX",        // 하나라도 없는 유형
                 "?movementTypes[1]=INBOUND",        // 0번 자리가 비어 있다 (Spring이 null로 채움)
                 "?page=-1", "?size=0", "?size=101",
-                "?page=107374183&size=20"           // page * size > 2147483647
+                "?page=107374183&size=20",          // page * size > 2147483647
+                "?keyword=" + "가".repeat(101),     // 검색어 100자 초과
+                "?sort=ITEM_NAME",                  // 없는 정렬 기준 (부품명 정렬은 지원하지 않는다)
+                "?direction=UP"                     // 없는 정렬 방향
         };
         for (String query : queries) {
             getMovements(Role.HQ_STAFF, "HQ", query)
@@ -278,6 +386,16 @@ class MovementControllerTest {
     }
 
     // ===== 도우미 =====
+
+    // 조회 결과의 처리 번호(referenceNo) 순서 확인
+    private void expectOrder(String query, String... referenceNos) throws Exception {
+        ResultActions result = getMovements(Role.HQ_STAFF, "HQ", query)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(referenceNos.length));
+        for (int i = 0; i < referenceNos.length; i++) {
+            result.andExpect(jsonPath("$.data.content[" + i + "].referenceNo").value(referenceNos[i]));
+        }
+    }
 
     private ResultActions getMovements(Role role, String tenancyCode, String query) throws Exception {
         return mockMvc.perform(get(URL + query).header(HttpHeaders.AUTHORIZATION, token(role, tenancyCode)));
