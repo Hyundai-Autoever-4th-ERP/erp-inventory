@@ -115,7 +115,7 @@ class MovementControllerTest {
     @Test
     @DisplayName("이동 사유, 출처 번호로 필터링한다 (출처 번호로는 한 주문의 출고와 지점 입고를 함께 본다)")
     void filterByTypeAndReferenceNo() throws Exception {
-        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + HQ + "&movementType=OUTBOUND" + MARCH_TO_APRIL)
+        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + HQ + "&movementTypes=OUTBOUND" + MARCH_TO_APRIL)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(2))   // ②⑤
                 .andExpect(jsonPath("$.data.content[0].referenceNo").value("SO-M1-002"))
@@ -144,10 +144,22 @@ class MovementControllerTest {
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].referenceNo").value("SO-M1-002"));   // ⑤
 
-        // 받을 수 있는 가장 넓은 기간
-        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + HQ + "&from=0001-01-01&to=9999-12-31")
+    }
+
+    @Test
+    @DisplayName("조회 기간은 시작일, 종료일을 포함해 최대 365일 (366일이면 400)")
+    void periodIsAtMost365Days() throws Exception {
+        // 2025-05-01 ~ 2026-04-30: 양 끝 포함 365일 -> 통과
+        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + HQ + "&from=2025-05-01&to=2026-04-30")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(4));
+
+        // 2025-04-30 ~ 2026-04-30: 366일, 리뷰에서 재현한 2025-01-01 ~ 2026-12-15 -> 400
+        for (String period : new String[]{"&from=2025-04-30&to=2026-04-30", "&from=2025-01-01&to=2026-12-15"}) {
+            getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + HQ + period)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
+        }
     }
 
     @Test
@@ -165,6 +177,21 @@ class MovementControllerTest {
     }
 
     @Test
+    @DisplayName("이동 유형을 여러 개 고르면 그 유형들의 이력이 모두 나온다 (파라미터 반복, 쉼표 구분 모두 가능)")
+    void multipleMovementTypes() throws Exception {
+        // 본사 창고: 입고 1건(④), 출고 2건(②⑤)
+        for (String types : new String[]{"&movementTypes=INBOUND&movementTypes=OUTBOUND", "&movementTypes=INBOUND,OUTBOUND"}) {
+            getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + HQ + types + MARCH_TO_APRIL)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.totalElements").value(3))
+                    .andExpect(jsonPath("$.data.content.length()").value(3))
+                    .andExpect(jsonPath("$.data.content[0].referenceNo").value("SO-M1-002"))   // ⑤
+                    .andExpect(jsonPath("$.data.content[1].referenceNo").value("PO-M1-001"))   // ④
+                    .andExpect(jsonPath("$.data.content[2].referenceNo").value("SO-M1-001"));  // ②
+        }
+    }
+
+    @Test
     @DisplayName("창고를 여러 개 고르면 그 창고들의 이력이 함께 나온다 (쉼표 구분, 파라미터 반복 모두 가능)")
     void multipleWarehouses() throws Exception {
         getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + HQ + "," + BRANCH + MARCH_TO_APRIL)
@@ -172,11 +199,28 @@ class MovementControllerTest {
                 .andExpect(jsonPath("$.data.totalElements").value(5));   // ①~⑤ 전부
 
         getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes=" + BRANCH + "&warehouseCodes=" + HQ
-                + "&movementType=INBOUND" + MARCH_TO_APRIL)
+                + "&movementTypes=INBOUND" + MARCH_TO_APRIL)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(2))    // ④③
                 .andExpect(jsonPath("$.data.content[0].referenceNo").value("PO-M1-001"))
                 .andExpect(jsonPath("$.data.content[1].referenceNo").value("SO-M1-001"));
+    }
+
+    @Test
+    @DisplayName("번호 붙은 파라미터(warehouseCodes[0]=...)도 목록으로 받는다. 빈 자리가 있으면 400 (리뷰: 500 재현)")
+    void indexedListParameters() throws Exception {
+        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes[0]=" + HQ + "&movementTypes[0]=OUTBOUND" + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));   // ②⑤
+
+        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes[0]=" + HQ + "&warehouseCodes[1]=" + BRANCH + MARCH_TO_APRIL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(5));
+
+        // 0번이 빠지면 Spring이 그 자리를 null로 채운다 -> 400 (예전에는 NPE로 500)
+        getMovements(Role.HQ_STAFF, "HQ", "?warehouseCodes[1]=" + HQ + MARCH_TO_APRIL)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT_VALUE"));
     }
 
     @Test
@@ -220,7 +264,9 @@ class MovementControllerTest {
                 "?from=-0001-01-01",                // 0001-01-01 이전
                 "?to=+10000-01-01",                 // 9999-12-31 이후
                 "?to=-999999999-01-01",             // 시작일 기본값(6개월 전)을 계산할 수 없는 날짜
-                "?movementType=XX",                 // 없는 사유
+                "?movementTypes=XX",                // 없는 유형
+                "?movementTypes=INBOUND,XX",        // 하나라도 없는 유형
+                "?movementTypes[1]=INBOUND",        // 0번 자리가 비어 있다 (Spring이 null로 채움)
                 "?page=-1", "?size=0", "?size=101",
                 "?page=107374183&size=20"           // page * size > 2147483647
         };
