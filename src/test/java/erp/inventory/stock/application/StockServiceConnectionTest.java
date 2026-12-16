@@ -12,6 +12,7 @@ import erp.inventory.stock.domain.AdjustmentReason;
 import erp.inventory.stock.domain.AdjustmentType;
 import erp.inventory.stock.application.dto.StockSearchRequest;
 import erp.inventory.stock.application.dto.MovementSearchRequest;
+import erp.inventory.stock.domain.StockRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,9 @@ class StockServiceConnectionTest {
 
     @Autowired
     private MovementService movementService;
+
+    @Autowired
+    private StockRepository stockRepository;
 
     @MockitoBean
     private ItemClient itemClient;
@@ -115,6 +119,22 @@ class StockServiceConnectionTest {
 
         AuthUser hqUser = new AuthUser("TEST001", "테스터", Role.HQ_STAFF, TenancyType.HQ, "HQ");
         stockService.getItemStocks(hqUser, "OIL-FLT-001");  // 시드 데이터에 있는 품번
+
+        assertThat(result.get()).isEqualTo("connected");
+    }
+
+    @Test
+    @DisplayName("재고 단건: Item 응답을 기다리는 동안 DB 커넥션을 잡고 있지 않다")
+    void getStockReleasesConnectionWhileCallingItem() {
+        Long stockId = stockRepository.findByWarehouseCodeAndSku("WH-HQ-001", "OIL-FLT-001").orElseThrow().getId();  // 시드 데이터
+        AtomicReference<String> result = new AtomicReference<>();
+        given(itemClient.findBySku("OIL-FLT-001")).willAnswer(invocation -> {
+            result.set(tryGetConnection());
+            return Optional.of(new ItemInfo("OIL-FLT-001", "오일필터", "엔진/필터", true));
+        });
+
+        AuthUser hqUser = new AuthUser("TEST001", "테스터", Role.HQ_STAFF, TenancyType.HQ, "HQ");
+        stockService.getStock(hqUser, stockId);
 
         assertThat(result.get()).isEqualTo("connected");
     }
