@@ -157,6 +157,41 @@ class ListParameterBindingTest {
         expectBadRequest(MOVEMENTS + "?warehouseCodes[255]=" + HQ);
     }
 
+    @Test
+    @DisplayName("같은 이름에 번호 있는 형식과 없는 형식을 섞으면 두 API 모두 400 (리뷰: 잘못된 유형이 검증에서 빠져 200)")
+    void rejectMixedIndexedAndPlain() throws Exception {
+        expectBadRequest(MOVEMENTS + "?movementTypes[0]=MISSING&movementTypes[]=INBOUND");  // 리뷰에서 재현한 경우
+        expectBadRequest(MOVEMENTS + "?movementTypes[0]=INBOUND&movementTypes=OUTBOUND");
+        for (String url : new String[]{STOCKS, MOVEMENTS}) {
+            expectBadRequest(url + "?warehouseCodes[0]=" + HQ + "&warehouseCodes[]=" + BRANCH);
+            expectBadRequest(url + "?warehouseCodes[0]=" + HQ + "&warehouseCodes=" + BRANCH);
+            // 번호 없는 형식끼리(name, name[])는 지금처럼 합친다
+            expectTotal(url + "?warehouseCodes=" + HQ + "&warehouseCodes[]=" + BRANCH, 2);
+        }
+    }
+
+    @Test
+    @DisplayName("괄호가 두 번 이어지면 두 API 모두 400 (리뷰: warehouseCodes[][0]이 500)")
+    void rejectDoubleBrackets() throws Exception {
+        String[] names = {"warehouseCodes[][0]", "warehouseCodes[0][]", "warehouseCodes[0][0]", "warehouseCodes[][]"};
+        for (String name : names) {
+            expectBadRequest(STOCKS + "?" + name + "=" + HQ);
+            expectBadRequest(MOVEMENTS + "?" + name + "=" + HQ);
+        }
+        expectBadRequest(MOVEMENTS + "?movementTypes[][0]=INBOUND");
+    }
+
+    @Test
+    @DisplayName("앞에 0이 붙은 번호는 두 API 모두 400 (리뷰: [00]이면 창고 조건이 사라져 전체 조회)")
+    void rejectLeadingZeroIndex() throws Exception {
+        for (String name : new String[]{"warehouseCodes[00]", "warehouseCodes[01]", "warehouseCodes[007]"}) {
+            expectBadRequest(STOCKS + "?" + name + "=" + HQ);
+            expectBadRequest(MOVEMENTS + "?" + name + "=" + HQ);
+        }
+        expectBadRequest(MOVEMENTS + "?movementTypes[00]=INBOUND");
+        expectTotal(STOCKS + "?warehouseCodes[0]=" + HQ, 1);   // 0 자체는 그대로 허용
+    }
+
     // ===== 도우미 =====
 
     private void expectTotal(String url, int total) throws Exception {
