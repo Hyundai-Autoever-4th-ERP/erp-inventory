@@ -27,6 +27,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /*
@@ -53,6 +54,15 @@ public class AdjustmentService {
 
     // A1. 재고 직접 추가, 조정: 현재고 변경 + ADJUST 이력(조정 번호, 사유, 메모, 처리자)
     public AdjustmentResult adjust(AuthUser loginUser, AdjustmentRequest request) {
+        // 0. 이미 처리된 요청 키인지 먼저 확인 (Item 호출 전, 읽기만)
+        //    재요청은 처음 조정이 이미 끝난 요청이다. 그 사이 부품이 비활성화되거나 Item이 장애여도
+        //    처음 결과를 200으로 돌려줘야 사용자가 조정 완료를 알 수 있다 (다른 내용이면 409)
+        //    처리 기록이 없을 때만 아래로 내려가 Item을 검증한다
+        AdjustmentResponse previous = transactionTemplate.execute(status -> findPreviousResult(request).orElse(null));
+        if (previous != null) {
+            return new AdjustmentResult(false, previous);
+        }
+
         // 1. 부품 확인 (Item, 트랜잭션 밖): 등록된 활성 부품만 (화면 드롭다운도 활성 부품만 보여준다)
         ItemInfo item = itemClient.findBySku(request.sku()).orElse(null);
         if (item == null || !item.active()) {
@@ -80,17 +90,18 @@ public class AdjustmentService {
         String adjustmentNo = newAdjustmentNo();
 
         // 0. 요청 키 선점 (멱등성): 처리 기록 행을 INSERT (요청 내용도 함께 기록)
-        //    - 0행: 이미 처리된 키 = 재시도(네트워크 오류 뒤 다시 보냄, 버튼 두 번 클릭)
+        //    - 0행: 위 0단계 확인 뒤에 같은 키의 요청이 먼저 커밋됨 (같은 키 동시 요청)
         //        같은 내용 -> 재고는 건드리지 않고 처음 결과 (200)
         //        다른 내용 -> 409 ADJUSTMENT_KEY_CONFLICT (200이면 새 내용대로 조정됐다고 오해할 수 있다)
         //    - 같은 키의 요청이 처리 중이면 여기서 기다렸다가, 그 요청이 커밋하면 0행이 된다.
+        //      (0단계의 조회는 커밋 전 행을 못 보므로, 동시 요청은 이 INSERT가 막는다)
         //    아래 단계에서 예외(400, 409)가 나면 롤백되어 이 행도 사라진다 -> 같은 키로 다시 시도할 수 있다.
         //    (expectedCurrentStock 검사만으로는 부족하다: 다른 조정으로 현재고가 원래 값으로 돌아오면 재전송이 통과한다)
         int inserted = adjustmentReceiptRepository.insertIfAbsent(request.idempotencyKey(), adjustmentNo,
                 warehouseCode, sku, request.type().name(), request.quantity(), request.expectedCurrentStock(),
                 request.reason().name(), request.memo(), loginUser.employeeId());
         if (inserted == 0) {
-            return new AdjustmentResult(false, previousResult(request));
+            return new AdjustmentResult(false, findPreviousResult(request).orElseThrow());
         }
 
         // 1. 창고 검사 + 공유 락: 존재하는 활성 창고만 (본사, 지점 모두. 본문의 참조값 오류이므로 400)
@@ -142,11 +153,13 @@ public class AdjustmentService {
         return new AdjustmentResult(true, AdjustmentResponse.of(request.type(), previous, movement, stock));
     }
 
-    // 재요청: 처음 요청과 내용이 같으면 그때 남긴 조정 이력으로 응답을 만든다 (재고는 바꾸지 않는다)
-    // 처리자(performedBy)는 비교하지 않는다: 입고처럼 처리자가 달라도 같은 요청의 재시도로 본다
-    // 창고, 부품 상태는 다시 검사하지 않는다: 처음 반영 뒤 비활성화돼도 재시도는 200이어야 한다
-    private AdjustmentResponse previousResult(AdjustmentRequest request) {
-        AdjustmentReceipt receipt = adjustmentReceiptRepository.findById(request.idempotencyKey()).orElseThrow();
+    // 재요청 확인: 처리 기록이 없으면 빈 값 (처음 요청)
+    // 있으면 처음 요청과 내용이 같을 때 그때 남긴 조정 이력으로 응답을 만든다 (재고는 바꾸지 않는다)
+    private Optional<AdjustmentResponse> findPreviousResult(AdjustmentRequest request) {
+        AdjustmentReceipt receipt = adjustmentReceiptRepository.findById(request.idempotencyKey()).orElse(null);
+        if (receipt == null) {
+            return Optional.empty();
+        }
         boolean sameRequest = receipt.getWarehouseCode().equals(request.warehouseCode())
                 && receipt.getSku().equals(request.sku())
                 && receipt.getAdjustmentType() == request.type()
@@ -162,7 +175,8 @@ public class AdjustmentService {
                 .getFirst();
         Stock stock = stockRepository.findByWarehouseCodeAndSku(receipt.getWarehouseCode(), receipt.getSku())
                 .orElseThrow();
-        return AdjustmentResponse.of(receipt.getAdjustmentType(), receipt.getExpectedCurrentStock(), movement, stock);
+        return Optional.of(
+                AdjustmentResponse.of(receipt.getAdjustmentType(), receipt.getExpectedCurrentStock(), movement, stock));
     }
 
     // 조정 번호: ADJ-한국날짜-무작위 8자리 (예: ADJ-20261215-3F9A1C2B). 이력의 referenceNo로 저장한다.
