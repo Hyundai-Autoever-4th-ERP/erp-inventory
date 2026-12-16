@@ -257,6 +257,40 @@ class AdjustmentControllerTest {
     }
 
     @Test
+    @DisplayName("처음 조정이 성공한 뒤 부품이 비활성화되거나 Item이 장애여도 같은 요청 키의 재요청은 처음 결과를 200으로 돌려준다")
+    void retryDoesNotDependOnItem() throws Exception {
+        String first = adjustWithKey("KEY-ITEM", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String adjustmentNo = JsonPath.read(first, "$.data.adjustmentNo");
+
+        // 1) 재시도 시점에 부품이 비활성화됨 -> 400이 아니라 200
+        given(itemClient.findBySku(PART)).willReturn(Optional.of(new ItemInfo(PART, "조정 테스트 부품", "기타", false)));
+        adjustWithKey("KEY-ITEM", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.adjustmentNo").value(adjustmentNo));
+
+        // 2) 재시도 시점에 Item 장애 -> 503이 아니라 200
+        given(itemClient.findBySku(PART)).willThrow(new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE));
+        adjustWithKey("KEY-ITEM", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.adjustmentNo").value(adjustmentNo));
+
+        // 3) 같은 키, 다른 내용도 Item과 상관없이 409 (Item 장애 중)
+        adjustWithKey("KEY-ITEM", Role.HQ_MANAGER, HQ, PART, "INCREASE", 3, 10, "RETURN", null)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("ADJUSTMENT_KEY_CONFLICT"));
+
+        // 4) 새 요청 키는 지금처럼 Item을 검증한다 (장애면 503)
+        adjust(Role.HQ_MANAGER, HQ, PART, "INCREASE", 1, 12, "RETURN", null)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("ITEM_SERVICE_UNAVAILABLE"));
+
+        assertThat(currentStock(HQ, PART)).isEqualTo(12);
+        assertThat(movementCount(PART)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("같은 요청 키로 다른 내용을 보내면 409 ADJUSTMENT_KEY_CONFLICT, 재고는 그대로")
     void sameKeyDifferentContent() throws Exception {
         adjustWithKey("KEY-CONFLICT", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
