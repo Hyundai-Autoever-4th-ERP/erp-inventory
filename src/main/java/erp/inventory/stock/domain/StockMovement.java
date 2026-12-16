@@ -48,6 +48,12 @@ public class StockMovement {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    // 조정 사유와 메모 (재고 조정만). 입고, 출고는 처리 번호(referenceNo)가 사유를 대신하므로 null
+    @Enumerated(EnumType.STRING)
+    private AdjustmentReason reason;
+
+    private String memo;
+
     private StockMovement(String warehouseCode, String sku, int quantityChange,
                           MovementType movementType, String referenceNo, String performedBy) {
         this.warehouseCode = warehouseCode;
@@ -71,5 +77,15 @@ public class StockMovement {
                                          String referenceNo, String performedBy) {
         return new StockMovement(warehouseCode, sku, -quantity,
                 MovementType.OUTBOUND, referenceNo, performedBy);
+    }
+
+    // 재고 조정 이력 (A1): 변화량은 +/- 그대로, 조정 번호, 사유, 메모를 함께 기록한다
+    public static StockMovement adjust(String warehouseCode, String sku, int quantityChange, String adjustmentNo,
+                                       String performedBy, AdjustmentReason reason, String memo) {
+        StockMovement movement = new StockMovement(warehouseCode, sku, quantityChange,
+                MovementType.ADJUST, adjustmentNo, performedBy);
+        movement.reason = reason;
+        movement.memo = memo;
+        return movement;
     }
 }

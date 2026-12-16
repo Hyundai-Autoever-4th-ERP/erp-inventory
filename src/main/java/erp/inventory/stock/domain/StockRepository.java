@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface StockRepository extends JpaRepository<Stock, Long> {
 
@@ -17,6 +18,9 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
 
     // WHERE sku = ? ORDER BY warehouse_code : 부품 상세(S3)의 창고별 재고
     List<Stock> findAllBySkuOrderByWarehouseCodeAsc(String sku);
+
+    // 창고, 부품으로 재고 행 하나 (재고 조정 재요청의 응답용. 잠그지 않는 일반 조회)
+    Optional<Stock> findByWarehouseCodeAndSku(String warehouseCode, String sku);
 
     // 재고 행이 없으면 0으로 만들고, 이미 있으면 아무것도 하지 않는다.
     // 처음 입고되는 부품은 잠글 행이 없으므로, 락을 걸기 전에 "행이 반드시 있도록" 보장하는 용도.

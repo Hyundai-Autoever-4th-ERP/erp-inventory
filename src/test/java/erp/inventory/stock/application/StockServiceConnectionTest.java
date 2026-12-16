@@ -5,6 +5,11 @@ import erp.inventory.client.item.ItemInfo;
 import erp.inventory.global.auth.AuthUser;
 import erp.inventory.global.auth.Role;
 import erp.inventory.global.auth.TenancyType;
+import erp.inventory.global.exception.BusinessException;
+import erp.inventory.global.exception.ErrorCode;
+import erp.inventory.stock.application.dto.AdjustmentRequest;
+import erp.inventory.stock.domain.AdjustmentReason;
+import erp.inventory.stock.domain.AdjustmentType;
 import erp.inventory.stock.application.dto.StockSearchRequest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,6 +25,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 
 /*
@@ -38,6 +44,9 @@ class StockServiceConnectionTest {
 
     @Autowired
     private StockService stockService;
+
+    @Autowired
+    private AdjustmentService adjustmentService;
 
     @Autowired
     private DataSource dataSource;
@@ -86,6 +95,24 @@ class StockServiceConnectionTest {
 
         AuthUser hqUser = new AuthUser("TEST001", "테스터", Role.HQ_STAFF, TenancyType.HQ, "HQ");
         stockService.getItemStocks(hqUser, "OIL-FLT-001");  // 시드 데이터에 있는 품번
+
+        assertThat(result.get()).isEqualTo("connected");
+    }
+
+    @Test
+    @DisplayName("재고 조정: Item 확인을 기다리는 동안 DB 커넥션을 잡고 있지 않다")
+    void adjustReleasesConnectionWhileCallingItem() {
+        AtomicReference<String> result = new AtomicReference<>();
+        given(itemClient.findBySku("OIL-FLT-001")).willAnswer(invocation -> {
+            result.set(tryGetConnection());
+            // 확인만 하고 Item 장애로 끝낸다 -> 조정이 DB까지 가지 않으므로 시드 데이터가 바뀌지 않는다
+            throw new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE);
+        });
+
+        AuthUser manager = new AuthUser("TEST001", "테스터", Role.HQ_MANAGER, TenancyType.HQ, "HQ");
+        assertThatThrownBy(() -> adjustmentService.adjust(manager,
+                new AdjustmentRequest("CONNECTION-TEST", "WH-HQ-001", "OIL-FLT-001", AdjustmentType.INCREASE, 1, 0, AdjustmentReason.OTHER, "커넥션 확인")))
+                .isInstanceOf(BusinessException.class);
 
         assertThat(result.get()).isEqualTo("connected");
     }
