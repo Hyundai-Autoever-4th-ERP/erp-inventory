@@ -178,6 +178,33 @@ public class StockService {
         return ItemStockResponse.of(sku, item, snapshot.stocks(), snapshot.warehouseNameByCode(), snapshot.movements());
     }
 
+    // S2. 재고 단건 (재고 id로 한 행). 응답은 재고 목록(S1)의 한 행과 같은 형식
+    // 화면이나 다른 서비스가 목록에서 받은 id로 그 행의 최신 값만 다시 읽을 때 쓴다.
+    // 트랜잭션: DB 조회(재고, 창고명, 최근 조정일)만 짧은 읽기 트랜잭션, Item 호출은 그 뒤에 (응답을 기다리는 동안 커넥션을 잡지 않는다)
+    public StockResponse getStock(AuthUser loginUser, Long stockId) {
+        // 1. DB 조회. 없는 id면 404
+        StockRowSnapshot snapshot = readOnly(() -> stockRepository.findById(stockId)
+                .map(stock -> new StockRowSnapshot(
+                        stock,
+                        warehouseRepository.findByCode(stock.getWarehouseCode()).map(Warehouse::getName).orElse(null),
+                        stockMovementRepository.findLastAdjustedAt(stock.getWarehouseCode(), stock.getSku(),
+                                MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO)))
+                .orElse(null));
+        if (snapshot == null) {
+            throw new BusinessException(ErrorCode.STOCK_NOT_FOUND);
+        }
+        Stock stock = snapshot.stock();
+
+        // 2. 소속 격리: 지점 사용자는 자기 창고의 재고만 (다른 창고면 403, S1, M1과 같은 규칙)
+        //    Item을 부르기 전에 검사한다 (볼 수 없는 재고 때문에 다른 서비스를 부르지 않는다)
+        WarehouseAccess.resolveWarehouseCodes(loginUser, List.of(stock.getWarehouseCode()));
+
+        // 3. 부품명 (Item, 트랜잭션 밖). 그 품번 하나만 조회한다. Item에 없으면 null, Item 장애면 503 (S3와 같다)
+        String itemName = itemClient.findBySku(stock.getSku()).map(ItemInfo::name).orElse(null);
+
+        return StockResponse.of(stock, itemName, snapshot.warehouseName(), snapshot.lastAdjustedAt());
+    }
+
     // 창고 코드 -> 창고명 (트랜잭션 안에서 부른다)
     private Map<String, String> warehouseNames() {
         return warehouseRepository.findAll().stream()
@@ -253,6 +280,9 @@ public class StockService {
     }
 
     // 부품 상세에 필요한 DB 조회 결과 (한 트랜잭션에서 같은 시점으로 읽은 값)
+    private record StockRowSnapshot(Stock stock, String warehouseName, Instant lastAdjustedAt) {
+    }
+
     private record DetailSnapshot(List<Stock> stocks, List<StockMovement> movements,
                                   Map<String, String> warehouseNameByCode) {
     }

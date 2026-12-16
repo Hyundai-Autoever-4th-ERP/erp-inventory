@@ -16,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -71,5 +72,26 @@ public class StockController {
     @GetMapping("/summary")
     public ApiResponse<StockSummaryResponse> getSummary(@LoginUser AuthUser loginUser) {
         return ApiResponse.success(stockService.getSummary(loginUser));
+    }
+
+    // S2. 재고 단건: GET /api/inventory/stocks/{stockId}
+    @Operation(summary = "재고 단건 조회",
+            description = """
+                    재고 id(재고 목록 응답의 id)로 창고 x 부품 재고 한 행을 조회한다. 응답 형식은 재고 목록(S1)의 한 행과 같다.
+                    - HQ는 모든 창고, 지점 사용자는 자기 창고의 재고만 (다른 창고 재고는 403)
+                    - itemName: Item 서비스의 부품명 (Item에 없는 부품이면 null)
+                    - lastAdjustedAt: 최근 조정일 (초기 재고 등록 제외, 조정 이력이 없으면 null)
+                    """)
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "stockId가 숫자가 아님(INVALID_TYPE_VALUE)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "토큰 없음/형식 오류(UNAUTHORIZED)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "지점 사용자가 다른 창고의 재고를 요청(FORBIDDEN)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "없는 재고 id(STOCK_NOT_FOUND)", content = @Content),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "Item 서비스 장애로 부품명을 가져올 수 없음(ITEM_SERVICE_UNAVAILABLE)", content = @Content)
+    })
+    @GetMapping("/{stockId}")  // /summary처럼 글자로 된 주소가 먼저 매칭된다
+    public ApiResponse<StockResponse> getStock(@LoginUser AuthUser loginUser, @PathVariable Long stockId) {
+        return ApiResponse.success(stockService.getStock(loginUser, stockId));
     }
 }
