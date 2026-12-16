@@ -33,10 +33,48 @@ CREATE TABLE IF NOT EXISTS stock_movements (
 -- 입고 번호(referenceNo)당 한 행. "한 입고 번호는 한 번만 처리한다"를 DB가 보장한다.
 -- 같은 번호의 요청이 동시에 INSERT하면, 뒤 요청은 앞 요청의 트랜잭션이 끝날 때까지 기다린다.
 --   앞 요청 커밋 -> 뒤 요청은 충돌(이미 처리됨) / 앞 요청 롤백 -> 뒤 요청이 이어서 처리
+-- warehouse_code: 받은 창고. 재요청 때 처음 요청과 창고가 같은지 이 값으로 비교한다.
+--   I6에서 모든 품목을 0개 받으면 입고 이력이 없으므로, 이력이 아니라 여기에 남겨야 비교할 수 있다.
 CREATE TABLE IF NOT EXISTS inbound_receipts (
     reference_no TEXT PRIMARY KEY,
+    warehouse_code TEXT,
     created_at TIMESTAMPTZ NOT NULL
 );
+
+-- 이미 만들어진 DB(컬럼 추가 전)용: 컬럼을 추가하고, 기존 번호는 입고 이력의 창고로 채운다.
+-- 입고 이력이 없는 기존 번호(모든 품목 0개 수령)는 알 수 없으므로 NULL로 남는다 -> 재요청하면 409
+ALTER TABLE inbound_receipts ADD COLUMN IF NOT EXISTS warehouse_code TEXT;
+
+-- 재고 직접 조정(A1)의 "왜": 사유 코드(MISSING_INBOUND, DAMAGED, STOCKTAKE, RETURN, OTHER)와 메모(500자 이내)
+-- 조정이 아닌 이력(입고, 출고)은 둘 다 NULL (처리 번호가 사유를 대신한다)
+-- 이미 만들어진 DB(로컬, 개발 서버)에도 컬럼이 생기도록 CREATE TABLE이 아니라 ALTER로 추가한다
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS reason TEXT;
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS memo TEXT;
+
+-- ===== 재고 조정 처리 기록 (A1 멱등성) =====
+-- 요청 키(화면이 저장 버튼을 처음 누를 때 만든 값)당 한 행. inbound_receipts와 같은 원리로 같은 요청은 한 번만 반영한다.
+-- 재요청이 왔을 때 처음 요청과 내용이 같은지 비교하려고 요청 내용도 함께 저장한다.
+-- 조정 결과(변화량)는 조정 번호(adjustment_no)로 이력에서 찾는다. 조정 전 재고 = expected_current_stock (같아야만 반영되므로)
+CREATE TABLE IF NOT EXISTS adjustment_receipts (
+    idempotency_key        TEXT PRIMARY KEY,
+    adjustment_no          TEXT    NOT NULL UNIQUE,
+    warehouse_code         TEXT    NOT NULL,
+    sku                    TEXT    NOT NULL,
+    adjustment_type        TEXT    NOT NULL,
+    quantity               INTEGER NOT NULL,
+    expected_current_stock INTEGER NOT NULL,
+    reason                 TEXT    NOT NULL,
+    memo                   TEXT,
+    performed_by           TEXT    NOT NULL,
+    created_at             TIMESTAMPTZ NOT NULL
+);
+
+UPDATE inbound_receipts receipt
+SET warehouse_code = movement.warehouse_code
+FROM stock_movements movement
+WHERE receipt.warehouse_code IS NULL
+  AND movement.reference_no = receipt.reference_no
+  AND movement.movement_type = 'INBOUND';
 
 -- ===== 출고 처리 기록 =====
 -- 출고 번호(referenceNo, 예: 판매 주문 번호)당 한 행. inbound_receipts와 같은 원리로 한 번만 출고한다.
@@ -82,5 +120,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_stock_movements_outbound_reference_sku
 -- "임의 부품의 N개월 이력 즉시 조회"(KPI)용 인덱스: WHERE sku = ? AND created_at >= ?
 CREATE INDEX IF NOT EXISTS idx_stock_movements_sku_created_at
     ON stock_movements (sku, created_at);
+
+-- 재고 이력 화면(IV-03): 창고 코드와 조회 기간으로 읽을 범위를 좁힌다 (화면 안내서: 일시 + 창고 복합 인덱스 권장)
+-- WHERE warehouse_code IN (...) AND created_at >= ? AND created_at < ?
+-- 같음(IN) 조건 컬럼을 앞에, 범위 조건 컬럼을 뒤에 둔다 -> 창고마다 그 기간의 행만 읽는다
+-- 정렬(ORDER BY created_at DESC, id DESC)은 따로 실행된다: 인덱스가 창고별로 묶여 있어서
+-- 여러 창고를 합친 전체 시간순은 인덱스 순서와 다르고, 같은 시각을 가르는 id도 인덱스에 없다
+-- 창고를 고르지 않은 본사 조회(전체 창고)는 이 인덱스를 쓰지 않는다 (이력 양이 적어 기간 조건으로 전체를 읽어도 충분)
+CREATE INDEX IF NOT EXISTS idx_stock_movements_warehouse_created_at
+    ON stock_movements (warehouse_code, created_at);
 
 COMMIT;

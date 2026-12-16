@@ -76,6 +76,28 @@ public class Stock {
         this.currentStock -= quantity;
     }
 
+    // 재고 조정 (A1): 현재고를 +/- 변화량만큼 바꾼다 (실사 결과 차이, 파손 등 입출고 외 보정)
+    // 줄일 때는 가용 재고(현재고 - 예약)까지만: 예약된 수량은 다른 주문이 가져가기로 한 것이므로 줄일 수 없다.
+    // 확인은 서비스가 먼저 하고(400 응답), 엔티티는 잘못된 상태가 되지 않게 한 번 더 막는다.
+    public void adjust(int quantityChange) {
+        if (quantityChange == 0) {
+            throw new IllegalArgumentException("조정 수량은 0일 수 없습니다");
+        }
+        if (-quantityChange > getAvailableStock()) {
+            throw new IllegalStateException("가용 재고보다 많이 줄일 수 없습니다: " + quantityChange);
+        }
+        this.currentStock = Math.addExact(this.currentStock, quantityChange);  // int 범위를 넘으면 예외 (조용히 음수가 되지 않게)
+    }
+
+    // 안전재고 설정 (S4): 현재고, 예약은 그대로. 상태(부족, 정상, 과잉)는 바뀐 값으로 다시 계산된다.
+    // 범위 검증은 요청 DTO에서 하지만, 엔티티도 음수가 되지 않게 한 번 더 막는다 (DB에도 CHECK (safety_stock >= 0))
+    public void changeSafetyStock(int safetyStock) {
+        if (safetyStock < 0) {
+            throw new IllegalArgumentException("안전재고는 0 이상이어야 합니다: " + safetyStock);
+        }
+        this.safetyStock = safetyStock;
+    }
+
     // 예약: 예약 재고 증가 (현재고는 그대로). 가용 재고만큼만 예약할 수 있다.
     public void reserve(int quantity) {
         if (quantity <= 0) {

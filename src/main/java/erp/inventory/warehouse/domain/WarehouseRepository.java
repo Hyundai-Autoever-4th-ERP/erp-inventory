@@ -42,6 +42,18 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
     // 공유 락 조회: SELECT ... FOR SHARE
     // 여러 트랜잭션이 함께 잡을 수 있지만(입고까지는 서로 기다리지 않음),
     // 이 락이 있는 동안 FOR UPDATE(창고 수정, 비활성화)는 트랜잭션이 끝날 때까지 기다린다.
+    // 창고 유형만 조회 (엔티티를 영속성 컨텍스트에 올리지 않는다)
+    // 엔티티로 먼저 읽으면, 뒤에서 락을 걸고 다시 조회해도 락 전에 읽은 옛 값이 그대로 쓰인다
+    // 유형은 바뀌지 않는 값이라 락 없이 읽어도 된다
+    @Query("select w.type from Warehouse w where w.id = :id")
+    Optional<WarehouseType> findTypeById(@Param("id") Long id);
+
+    // 활성 창고를 유형별로 비관적 락 조회 (id 순). 마지막 활성 본사 창고 비활성화 방지용 (W4)
+    // 모든 요청이 같은 순서(id)로 잠그므로 서로 엇갈려 기다리는 데드락이 생기지 않는다
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select w from Warehouse w where w.type = :type and w.active = true order by w.id")
+    List<Warehouse> findAllActiveByTypeForUpdate(@Param("type") WarehouseType type);
+
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select w from Warehouse w where w.code = :code")
     Optional<Warehouse> findByCodeForShare(@Param("code") String code);
