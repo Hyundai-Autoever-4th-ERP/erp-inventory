@@ -134,8 +134,11 @@ public class StockService {
     }
 
     // 대시보드 재고 KPI 카드 4개 (HQ 전용 홈 화면). 범위는 항상 전사
-    // 부족, 재고 없음, 최근 7일 조정은 재고 조회 화면 KPI와 같은 계산 -> 카드를 눌러 이동한 목록과 건수가 같다
-    // 총 SKU만 정의가 다르다: 화면 안내서 기준 "활성 ItemMaster 수" (재고 행이 없는 활성 부품도 센다)
+    // 단위는 화면 안내서(DA-01) 기준 "SKU 수"라서 재고 조회 화면 KPI(창고별 재고 행 수)와 다르다
+    // - 총 SKU: 활성 ItemMaster 수 (재고 행이 없는 활성 부품도 센다)
+    // - 부족, 무재고: 그 상태인 재고 행의 품번 수. 같은 품번이 두 창고에서 부족해도 1개
+    //   (카드를 눌러 이동한 재고 목록은 창고별 행이라 행 수가 카드 숫자보다 많을 수 있다)
+    // - 최근 7일 조정: 조정 이력 건수 (재고 조회 화면 KPI와 같은 값)
     // Item 서비스 장애면 총 SKU만 null("—"), 나머지 3개는 정상 응답 (안내서: 장애난 카드만 "—")
     public DashboardStockKpiResponse getDashboardKpi() {
         // 1. 총 SKU: Item의 활성 부품 수. 트랜잭션 밖에서 호출 (응답을 기다리는 동안 DB 커넥션을 잡지 않는다)
@@ -146,20 +149,16 @@ public class StockService {
 
         return new DashboardStockKpiResponse(
                 totalSkuCount,
-                countByStatus(snapshot.stocks(), StockStatus.WARN),
-                countByStatus(snapshot.stocks(), StockStatus.GONE),
+                countSkusByStatus(snapshot.stocks(), StockStatus.WARN),
+                countSkusByStatus(snapshot.stocks(), StockStatus.GONE),
                 snapshot.recentAdjustmentCount());
     }
 
-    // 활성 부품 수 (같은 sku는 1개). Item 서비스 장애(503)면 null
+    // 활성 부품 수 (Item에 건수만 요청 1번). Item 서비스 장애(503)면 null
     // 다른 오류(예: 토큰 문제 401)는 그대로 던진다 -> 카드 하나만 비우는 건 서비스 장애일 때뿐
     private Long countActiveItems() {
         try {
-            return itemClient.findAll().stream()
-                    .filter(ItemInfo::active)
-                    .map(ItemInfo::sku)
-                    .distinct()
-                    .count();
+            return itemClient.countActive();
         } catch (BusinessException e) {
             if (e.getErrorCode() == ErrorCode.ITEM_SERVICE_UNAVAILABLE) {
                 return null;
@@ -242,6 +241,15 @@ public class StockService {
         return warehouseCodes.isEmpty()
                 ? stockRepository.findAll()
                 : stockRepository.findAllByWarehouseCodeIn(warehouseCodes);
+    }
+
+    // 그 상태인 재고 행의 품번 수 (같은 품번이 여러 창고에서 그 상태여도 1개). 대시보드용
+    private static long countSkusByStatus(List<Stock> stocks, StockStatus status) {
+        return stocks.stream()
+                .filter(stock -> stock.getStatus() == status)
+                .map(Stock::getSku)
+                .distinct()
+                .count();
     }
 
     private static long countByStatus(List<Stock> stocks, StockStatus status) {

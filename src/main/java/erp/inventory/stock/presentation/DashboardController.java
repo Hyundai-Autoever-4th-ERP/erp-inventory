@@ -31,7 +31,8 @@ public class DashboardController {
                     대시보드 상단 KPI 그리드의 재고 카드 4개를 한 번에 응답한다. 범위는 전사.
                     ADMIN, HQ_MANAGER, HQ_STAFF만 호출할 수 있다 (지점 사용자는 대시보드 진입 차단 -> 403).
                     - totalSkuCount: Item의 활성 부품 수. Item 서비스 장애면 null (이 카드만 "—", 나머지는 정상)
-                    - lowStockCount / outOfStockCount: 재고 목록 status=WARN / GONE 건수와 같다 (카드 클릭 시 이동할 목록)
+                    - lowStockCount / outOfStockCount: 상태 WARN / GONE인 품번(SKU) 수. 같은 품번이 여러 창고에서 그 상태여도 1
+                      (카드를 눌러 이동하는 재고 목록은 창고별 행이라 행 수가 더 많을 수 있다)
                     - recentAdjustmentCount: 오늘 포함 최근 7일(한국 시간) 조정 이력 건수, 초기 재고 등록 제외
                     """)
     @ApiResponses({

@@ -26,6 +26,7 @@ import java.util.function.Function;
  * Item 서비스의 부품 목록 API 호출
  * - 전체: GET /api/v1/items?page=0&size=100 (페이지를 끝까지)
  * - 품번 하나: GET /api/v1/items?skus={sku} (active를 생략해서 비활성 부품도 받는다)
+ * - 활성 부품 수: GET /api/v1/items?active=true&page=0&size=1 의 totalElements
  * 로그인 사용자의 토큰(Authorization 헤더)을 그대로 전달한다. Item이 그 토큰으로 사용자를 확인한다.
  * (Sales의 HttpItemClient와 같은 방식)
  */
@@ -87,6 +88,23 @@ public class HttpItemClient implements ItemClient {
         return items.stream().filter(item -> item.sku().equals(sku)).findFirst();
     }
 
+    // 활성 부품 수: 활성만 거른 목록의 전체 건수(totalElements)를 요청 1번으로 받는다
+    // 부품 목록은 필요 없으므로 size=1 (Item은 건수를 한 번의 count 쿼리로 센다 -> 한 시점의 값)
+    // 목록 전체를 페이지마다 읽어 세면 페이지 사이에 활성 상태가 바뀐 부품이 두 번 세어지거나 빠지고, 페이지 수만큼 느려진다
+    @Override
+    public long countActive() {
+        ItemPage result = fetch(uri -> uri.path(ITEMS_PATH)
+                .queryParam("active", true)
+                .queryParam("page", 0)
+                .queryParam("size", 1)
+                .build(), currentAuthorization());
+        // 건수가 없거나 음수면 Item 응답 이상 -> 503
+        if (result.totalElements() == null || result.totalElements() < 0) {
+            throw new BusinessException(ErrorCode.ITEM_SERVICE_UNAVAILABLE);
+        }
+        return result.totalElements();
+    }
+
     // Item이 401이면 401, 그 밖의 오류, 타임아웃, 연결 실패는 503
     private ItemPage fetch(Function<UriBuilder, URI> uriFunction, String authorization) {
         try {
@@ -132,13 +150,13 @@ public class HttpItemClient implements ItemClient {
         throw new BusinessException(ErrorCode.UNAUTHORIZED);
     }
 
-    // Item 응답에서 필요한 필드만 읽는다 ({success, data: {content: [...], totalPages}, error})
+    // Item 응답에서 필요한 필드만 읽는다 ({success, data: {content: [...], totalElements, totalPages}, error})
     @JsonIgnoreProperties(ignoreUnknown = true)
     record ItemListResponse(ItemPage data) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ItemPage(List<ItemRow> content, int totalPages) {
+    record ItemPage(List<ItemRow> content, Long totalElements, int totalPages) {  // Long: 값이 빠졌는지(null) 알 수 있게
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
