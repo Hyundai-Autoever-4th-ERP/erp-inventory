@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Sort;
 
 import java.util.List;
+import java.util.Objects;
 
 /*
  * S1. 재고 목록 검색 조건 (쿼리 파라미터).
@@ -39,15 +40,24 @@ public record StockSearchRequest(
     // compact constructor: 값이 필드에 저장되기 전에 정리한다. (검증은 이 다음에 실행된다)
     public StockSearchRequest {
         keyword = blankToNull(keyword);              // "?keyword=" 처럼 빈 값은 "조건 없음"으로
+        // 목록 정리. null 요소는 지우지 않고 남겨서 아래 검증(isListElementsPresent)에서 400으로 만든다. (M1과 같은 규칙)
+        // (warehouseCodes[1]=A처럼 앞 번호가 빠지면 Spring이 빈 자리를 null로 채운다. null에 strip()을 부르면 NPE -> 500)
         warehouseCodes = (warehouseCodes == null) ? List.of() : warehouseCodes.stream()
-                .map(String::strip)
-                .filter(code -> !code.isEmpty())     // "?warehouseCodes=A,,B"의 빈 칸은 무시
+                .map(code -> (code == null) ? null : code.strip())
+                .filter(code -> code == null || !code.isEmpty())     // "?warehouseCodes=A,,B"의 빈 칸은 무시
                 .distinct()
-                .toList();
+                .toList();  // Stream.toList()는 null 요소를 허용한다 (List.copyOf와 다르게)
         sort = (sort == null) ? StockSort.ITEM_NAME : sort;            // 기본: 부품명 오름차순
         direction = (direction == null) ? Sort.Direction.ASC : direction;
         page = (page == null) ? 0 : page;
         size = (size == null) ? 20 : size;
+    }
+
+    // 목록에 빈 자리(null)가 없어야 한다: warehouseCodes[1]=A 처럼 앞 번호가 빠진 요청은 400
+    // contains(null)은 쓰지 않는다: List.of()로 만든 빈 목록은 contains(null)에서 NPE를 던진다
+    @AssertTrue
+    public boolean isListElementsPresent() {
+        return warehouseCodes.stream().noneMatch(Objects::isNull);
     }
 
     // 건너뛸 행 수(offset = page * size)는 int 최댓값 이하여야 한다. (페이지를 int로 계산하므로)

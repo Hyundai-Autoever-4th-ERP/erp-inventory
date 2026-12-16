@@ -14,7 +14,9 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.web.bind.WebDataBinder;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.InitBinder;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -29,6 +31,15 @@ public class StockController {
 
     private final StockService stockService;
 
+    // 검색 조건 record를 생성자로만 만든다 (M1 MovementController와 같은 설정)
+    // 기본 방식은 객체를 만든 뒤 warehouseCodes[0]=A를 목록에 set()으로 넣는다.
+    // 그런데 record의 목록은 바꿀 수 없는 목록(toList())이라 set()에서 예외 -> 500 (리뷰에서 재현)
+    // 생성자 방식은 번호 붙은 값도 먼저 목록으로 모은 뒤 생성자에 넘긴다
+    @InitBinder
+    void initBinder(WebDataBinder binder) {
+        binder.setDeclarativeBinding(true);
+    }
+
     // S1. 전사 재고 목록: GET /api/inventory/stocks
     @Operation(summary = "재고 목록 조회",
             description = """
@@ -41,7 +52,7 @@ public class StockController {
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "검색 조건 오류: keyword 50자 초과, page < 0, size 범위 밖, page * size > 2147483647, "
-                    + "없는 status, sort, direction(INVALID_INPUT_VALUE)", content = @Content),
+                    + "없는 status, sort, direction, 목록의 빈 자리(warehouseCodes[1]만 전송 등), 잘못된 번호(warehouseCodes[abc], [256], [-1])(INVALID_INPUT_VALUE)", content = @Content),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "토큰 없음/형식 오류(UNAUTHORIZED)", content = @Content),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "지점 사용자가 다른 창고를 요청(FORBIDDEN)", content = @Content),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "Item 서비스 장애로 부품명을 가져올 수 없음(ITEM_SERVICE_UNAVAILABLE)", content = @Content)
