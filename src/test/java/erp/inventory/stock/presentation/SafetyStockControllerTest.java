@@ -208,13 +208,47 @@ class SafetyStockControllerTest {
     }
 
     @Test
-    @DisplayName("창고, 부품 코드의 앞뒤 공백은 지우고 처리한다")
-    void stripsCodes() throws Exception {
-        setSafetyStock(Role.HQ_MANAGER, " " + HQ + " ", " " + PART + " ", "8")
+    @DisplayName("품번 끝 공백만 다른 두 행이 있으면 요청한 품번과 정확히 같은 행만 바뀐다 (리뷰: PART 를 보내면 PART가 바뀜)")
+    void exactSkuMatch() throws Exception {
+        insertStock(HQ, PART + " ", 7, 0, 0);   // 입고는 끝 공백까지 그대로 저장한다
+
+        setSafetyStock(Role.HQ_MANAGER, HQ, PART + " ", "20")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.warehouseCode").value(HQ))
-                .andExpect(jsonPath("$.data.sku").value(PART));
-        assertThat(safetyStock(HQ, PART)).isEqualTo(8);
+                .andExpect(jsonPath("$.data.sku").value(PART + " "))
+                .andExpect(jsonPath("$.data.previousSafetyStock").value(0))
+                .andExpect(jsonPath("$.data.currentStock").value(7));
+        assertThat(safetyStock(HQ, PART + " ")).isEqualTo(20);
+        assertThat(safetyStock(HQ, PART)).isEqualTo(5);           // 공백 없는 행은 그대로
+
+        setSafetyStock(Role.HQ_MANAGER, HQ, PART, "9").andExpect(status().isOk());
+        assertThat(safetyStock(HQ, PART)).isEqualTo(9);
+        assertThat(safetyStock(HQ, PART + " ")).isEqualTo(20);   // 반대로 보내도 선택한 행만
+    }
+
+    @Test
+    @DisplayName("창고 코드 끝 공백만 다른 두 창고가 있으면 요청한 창고와 정확히 같은 행만 바뀐다")
+    void exactWarehouseCodeMatch() throws Exception {
+        String spacedHq = HQ + " ";   // 창고 등록도 끝 공백까지 그대로 저장한다
+        warehouseRepository.saveAndFlush(Warehouse.create(spacedHq, "공백 창고", WarehouseType.HQ, "서울", null));
+        insertStock(spacedHq, PART, 3, 0, 0);
+
+        setSafetyStock(Role.HQ_MANAGER, spacedHq, PART, "20")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.warehouseCode").value(spacedHq));
+        assertThat(safetyStock(spacedHq, PART)).isEqualTo(20);
+        assertThat(safetyStock(HQ, PART)).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("공백을 지워 주지 않는다: 앞뒤 공백을 붙여 보내면 그런 행이 없어 404, 값은 그대로")
+    void doesNotStripCodes() throws Exception {
+        setSafetyStock(Role.HQ_MANAGER, " " + HQ, PART, "8")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("STOCK_NOT_FOUND"));
+        setSafetyStock(Role.HQ_MANAGER, HQ, PART + " ", "8")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("STOCK_NOT_FOUND"));
+        assertThat(safetyStock(HQ, PART)).isEqualTo(5);
     }
 
     // ===== 도우미 =====

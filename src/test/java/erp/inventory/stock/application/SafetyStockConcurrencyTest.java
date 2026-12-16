@@ -104,4 +104,30 @@ class SafetyStockConcurrencyTest {
         assertThat(movementSum).isEqualTo(ROUNDS);
         assertThat(current).isEqualTo(ROUNDS);
     }
+
+    @Test
+    @DisplayName("입고와 같은 안전재고(20) 설정이 동시에 와도 입고 수량과 안전재고가 모두 남는다 (실행 순서와 상관없이)")
+    void concurrentInboundKeepsSafetyStock() throws Exception {
+        executor = Executors.newFixedThreadPool(8);
+        List<Future<?>> futures = new ArrayList<>();
+        for (int i = 1; i <= ROUNDS; i++) {
+            String referenceNo = "PO-SAFE-KEEP-" + runId + "-" + i;
+            futures.add(executor.submit(() -> inboundService.receive(new InboundRequest(
+                    referenceNo, warehouse, "HQ001", List.of(new InboundItemRequest(PART, 1))))));
+            // 모든 설정 요청이 같은 값이라 어느 것이 마지막에 끝나도 결과는 20이어야 한다
+            futures.add(executor.submit(() -> safetyStockService.setSafetyStock(staff,
+                    new SafetyStockRequest(warehouse, PART, 20))));
+        }
+        for (Future<?> future : futures) {
+            future.get(30, TimeUnit.SECONDS);
+        }
+
+        // 입고가 예전에 읽은 안전재고(0)를 다시 쓰면 safety_stock이 0으로 돌아간다 -> 현재고만으로는 알 수 없어 함께 확인
+        Integer current = jdbcTemplate.queryForObject(
+                "SELECT current_stock FROM stocks WHERE warehouse_code = ? AND sku = ?", Integer.class, warehouse, PART);
+        Integer safety = jdbcTemplate.queryForObject(
+                "SELECT safety_stock FROM stocks WHERE warehouse_code = ? AND sku = ?", Integer.class, warehouse, PART);
+        assertThat(current).isEqualTo(ROUNDS);
+        assertThat(safety).isEqualTo(20);
+    }
 }
