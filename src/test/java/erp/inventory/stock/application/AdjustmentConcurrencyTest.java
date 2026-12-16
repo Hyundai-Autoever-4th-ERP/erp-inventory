@@ -76,6 +76,7 @@ class AdjustmentConcurrencyTest {
         if (executor != null) {
             executor.shutdownNow();
         }
+        jdbcTemplate.update("DELETE FROM adjustment_receipts WHERE warehouse_code = ?", warehouse);
         jdbcTemplate.update("DELETE FROM stock_movements WHERE warehouse_code = ?", warehouse);
         jdbcTemplate.update("DELETE FROM stocks WHERE warehouse_code = ?", warehouse);
         jdbcTemplate.update("DELETE FROM warehouses WHERE code = ?", warehouse);
@@ -155,8 +156,54 @@ class AdjustmentConcurrencyTest {
         assertThat(rows).isZero();
     }
 
+    @Test
+    @DisplayName("같은 요청 키로 동시에 10번 보내도 한 번만 반영된다 (1건 201, 9건 200)")
+    void concurrentSameKeyAppliedOnce() throws Exception {
+        adjust(AdjustmentType.INCREASE, "PART-A", 20, 0);  // 현재고 20
+
+        executor = Executors.newFixedThreadPool(8);
+        List<Future<AdjustmentResult>> futures = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            futures.add(executor.submit(() -> adjustWithKey("KEY-SAME", AdjustmentType.DECREASE, "PART-A", 3, 20)));
+        }
+        int created = 0;
+        for (Future<AdjustmentResult> future : futures) {
+            AdjustmentResult result = future.get(20, TimeUnit.SECONDS);  // 실패하면 예외 -> 테스트 실패
+            if (result.created()) {
+                created++;
+            }
+            assertThat(result.response().quantityChange()).isEqualTo(-3);
+        }
+
+        assertThat(created).isEqualTo(1);
+        assertThat(currentStock("PART-A")).isEqualTo(17);
+        assertThat(movementSum("PART-A")).isEqualTo(17);   // +20, -3 한 번
+    }
+
+    @Test
+    @DisplayName("실패한 요청의 요청 키는 남지 않아서 같은 키로 다시 시도할 수 있다 (처리 기록도 롤백)")
+    void failedKeyCanBeRetried() {
+        adjust(AdjustmentType.INCREASE, "PART-A", 5, 0);  // 현재고 5
+
+        // 화면 값이 틀려서 409 -> 처리 기록 행도 롤백
+        assertThatThrownBy(() -> adjustWithKey("KEY-RETRY", AdjustmentType.DECREASE, "PART-A", 2, 4))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.STOCK_CHANGED);
+
+        // 현재 재고를 다시 보고 같은 키로 재시도 -> 처음 처리로 반영 (201)
+        AdjustmentResult result = adjustWithKey("KEY-RETRY", AdjustmentType.DECREASE, "PART-A", 2, 5);
+        assertThat(result.created()).isTrue();
+        assertThat(currentStock("PART-A")).isEqualTo(3);
+    }
+
     private void adjust(AdjustmentType type, String sku, int quantity, int expectedCurrentStock) {
-        adjustmentService.adjust(manager, new AdjustmentRequest(
+        adjustWithKey(UUID.randomUUID().toString(), type, sku, quantity, expectedCurrentStock);
+    }
+
+    // 요청 키는 실행마다 다르게 (runId): 지난 실행의 처리 기록과 겹치지 않게
+    private AdjustmentResult adjustWithKey(String idempotencyKey, AdjustmentType type, String sku, int quantity,
+                                           int expectedCurrentStock) {
+        return adjustmentService.adjust(manager, new AdjustmentRequest(runId + "-" + idempotencyKey,
                 warehouse, sku, type, quantity, expectedCurrentStock, AdjustmentReason.STOCKTAKE, null));
     }
 

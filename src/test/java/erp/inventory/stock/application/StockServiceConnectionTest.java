@@ -111,7 +111,7 @@ class StockServiceConnectionTest {
 
         AuthUser manager = new AuthUser("TEST001", "테스터", Role.HQ_MANAGER, TenancyType.HQ, "HQ");
         assertThatThrownBy(() -> adjustmentService.adjust(manager,
-                new AdjustmentRequest("WH-HQ-001", "OIL-FLT-001", AdjustmentType.INCREASE, 1, 0, AdjustmentReason.OTHER, "커넥션 확인")))
+                new AdjustmentRequest("CONNECTION-TEST", "WH-HQ-001", "OIL-FLT-001", AdjustmentType.INCREASE, 1, 0, AdjustmentReason.OTHER, "커넥션 확인")))
                 .isInstanceOf(BusinessException.class);
 
         assertThat(result.get()).isEqualTo("connected");

@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
@@ -214,13 +215,77 @@ class AdjustmentControllerTest {
     }
 
     @Test
-    @DisplayName("같은 요청을 두 번 보내면(버튼 두 번 클릭) 두 번째는 409: 현재고가 이미 바뀌었다")
-    void duplicateRequest() throws Exception {
-        adjust(Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null).andExpect(status().isCreated());
+    @DisplayName("같은 요청 키로 다시 보내면(버튼 두 번 클릭, 재시도) 한 번만 반영되고 처음 결과를 200으로 돌려준다")
+    void sameKeyIsAppliedOnce() throws Exception {
+        String first = adjustWithKey("KEY-DUP", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String adjustmentNo = JsonPath.read(first, "$.data.adjustmentNo");
+
+        adjustWithKey("KEY-DUP", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.adjustmentNo").value(adjustmentNo))   // 같은 조정 번호
+                .andExpect(jsonPath("$.data.previousStock").value(10))
+                .andExpect(jsonPath("$.data.quantityChange").value(2))
+                .andExpect(jsonPath("$.data.currentStock").value(12));
+        assertThat(currentStock(HQ, PART)).isEqualTo(12);
+        assertThat(movementCount(PART)).isEqualTo(1);
+
+        // 요청 키가 다르면 다른 조정: 현재고가 이미 12라서 409 (expectedCurrentStock 검사)
         adjust(Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code").value("STOCK_CHANGED"));
+    }
+
+    @Test
+    @DisplayName("리뷰 재현: 반품 +2 -> 파손 -2로 현재고가 10으로 돌아온 뒤 반품 요청을 재전송해도 다시 반영되지 않는다")
+    void resendAfterStockReturnsToOriginal() throws Exception {
+        adjustWithKey("KEY-RETURN", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
+                .andExpect(status().isCreated());                                     // ① 10 -> 12
+        adjustWithKey("KEY-DAMAGED", Role.HQ_MANAGER, HQ, PART, "DECREASE", 2, 12, "DAMAGED", null)
+                .andExpect(status().isCreated());                                     // ② 12 -> 10
+        adjustWithKey("KEY-RETURN", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
+                .andExpect(status().isOk())                                           // ③ 재전송: 반영 안 됨
+                .andExpect(jsonPath("$.data.previousStock").value(10))               // 처음 조정의 조정 전 재고
+                .andExpect(jsonPath("$.data.quantityChange").value(2))               // 처음 조정의 변화량
+                .andExpect(jsonPath("$.data.currentStock").value(10));               // 재고 숫자는 지금 값
+
+        assertThat(currentStock(HQ, PART)).isEqualTo(10);
+        Integer returns = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM stock_movements WHERE sku = ? AND reason = 'RETURN'", Integer.class, PART);
+        assertThat(returns).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("같은 요청 키로 다른 내용을 보내면 409 ADJUSTMENT_KEY_CONFLICT, 재고는 그대로")
+    void sameKeyDifferentContent() throws Exception {
+        adjustWithKey("KEY-CONFLICT", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", null)
+                .andExpect(status().isCreated());
+
+        adjustWithKey("KEY-CONFLICT", Role.HQ_MANAGER, HQ, PART, "INCREASE", 3, 10, "RETURN", null)   // 수량만 다름
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("ADJUSTMENT_KEY_CONFLICT"));
+        adjustWithKey("KEY-CONFLICT", Role.HQ_MANAGER, HQ, PART, "INCREASE", 2, 10, "RETURN", "메모 추가") // 메모만 다름
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("ADJUSTMENT_KEY_CONFLICT"));
         assertThat(currentStock(HQ, PART)).isEqualTo(12);
+        assertThat(movementCount(PART)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("조정 후 재고가 int 최댓값(2,147,483,647)을 넘으면 400 INVALID_ADJUSTED_STOCK (500이 아니라)")
+    void resultAboveIntMax() throws Exception {
+        jdbcTemplate.update("UPDATE stocks SET current_stock = ? WHERE warehouse_code = ? AND sku = ?",
+                Integer.MAX_VALUE - 1, HQ, PART);
+
+        adjust(Role.HQ_MANAGER, HQ, PART, "INCREASE", 1, Integer.MAX_VALUE - 1, "RETURN", null)   // 최댓값까지는 가능
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.currentStock").value(Integer.MAX_VALUE));
+
+        adjust(Role.HQ_MANAGER, HQ, PART, "INCREASE", 1, Integer.MAX_VALUE, "RETURN", null)       // 리뷰 재현
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_ADJUSTED_STOCK"));
+        assertThat(currentStock(HQ, PART)).isEqualTo(Integer.MAX_VALUE);
     }
 
     @Test
@@ -302,6 +367,9 @@ class AdjustmentControllerTest {
                 body(HQ, PART, inc, "1", "-1", dmg, "null"),                         // 화면의 현재 재고 음수
                 body(" ", PART, inc, "1", "10", dmg, "null"),                        // 창고 미선택
                 body(HQ, "", inc, "1", "10", dmg, "null"),                           // 부품 미선택
+                body("null", HQ, PART, inc, "1", "10", dmg, "null"),                 // 요청 키 없음
+                body("\"  \"", HQ, PART, inc, "1", "10", dmg, "null"),              // 요청 키 공백
+                body("\"" + "k".repeat(101) + "\"", HQ, PART, inc, "1", "10", dmg, "null"),  // 요청 키 100자 초과
         };
         for (String body : bodies) {
             mockMvc.perform(post(URL)
@@ -344,23 +412,37 @@ class AdjustmentControllerTest {
 
     // ===== 도우미 =====
 
+    // 요청마다 새 요청 키 (서로 다른 조정)
     private ResultActions adjust(Role role, String warehouseCode, String sku, String type, int quantity,
                                  int expectedCurrentStock, String reason, String memo) throws Exception {
+        return adjustWithKey(UUID.randomUUID().toString(), role, warehouseCode, sku, type, quantity,
+                expectedCurrentStock, reason, memo);
+    }
+
+    // 요청 키를 정해서 보낸다 (재시도 확인용)
+    private ResultActions adjustWithKey(String idempotencyKey, Role role, String warehouseCode, String sku, String type,
+                                        int quantity, int expectedCurrentStock, String reason, String memo)
+            throws Exception {
         return mockMvc.perform(post(URL)
                 .header(HttpHeaders.AUTHORIZATION, token(role, "HQ"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(body(warehouseCode, sku, "\"" + type + "\"", String.valueOf(quantity),
-                        String.valueOf(expectedCurrentStock), "\"" + reason + "\"",
+                .content(body("\"" + idempotencyKey + "\"", warehouseCode, sku, "\"" + type + "\"",
+                        String.valueOf(quantity), String.valueOf(expectedCurrentStock), "\"" + reason + "\"",
                         memo == null ? "null" : "\"" + memo + "\"")));
     }
 
-    // 창고, 부품 외의 값은 JSON 값 그대로 넣는다 (1.5, null, 없는 enum 같은 잘못된 값을 보내기 위해)
+    // 창고, 부품 외의 값은 JSON 값 그대로 넣는다 (1.5, null, 없는 enum 같은 잘못된 값을 보내기 위해). 요청 키는 새로 만든다
     private static String body(String warehouseCode, String sku, String type, String quantity,
                                String expectedCurrentStock, String reason, String memo) {
+        return body("\"" + UUID.randomUUID() + "\"", warehouseCode, sku, type, quantity, expectedCurrentStock, reason, memo);
+    }
+
+    private static String body(String idempotencyKey, String warehouseCode, String sku, String type, String quantity,
+                               String expectedCurrentStock, String reason, String memo) {
         return """
-                {"warehouseCode": "%s", "sku": "%s", "type": %s, "quantity": %s,
+                {"idempotencyKey": %s, "warehouseCode": "%s", "sku": "%s", "type": %s, "quantity": %s,
                  "expectedCurrentStock": %s, "reason": %s, "memo": %s}
-                """.formatted(warehouseCode, sku, type, quantity, expectedCurrentStock, reason, memo);
+                """.formatted(idempotencyKey, warehouseCode, sku, type, quantity, expectedCurrentStock, reason, memo);
     }
 
     // 테스트용 토큰 (서명은 검증하지 않으므로 아무 문자열). 지점 사용자는 tenancyCode가 자기 창고 코드
