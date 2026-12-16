@@ -32,9 +32,9 @@ public final class StockMovementSpecifications {
         return (root, query, cb) -> cb.equal(root.get("sku"), sku);
     }
 
-    // WHERE movement_type = ?
-    public static Specification<StockMovement> movementTypeIs(MovementType movementType) {
-        return (root, query, cb) -> cb.equal(root.get("movementType"), movementType);
+    // WHERE movement_type IN (?, ?, ...)
+    public static Specification<StockMovement> movementTypeIn(Collection<MovementType> movementTypes) {
+        return (root, query, cb) -> root.get("movementType").in(movementTypes);
     }
 
     // WHERE reference_no = ?

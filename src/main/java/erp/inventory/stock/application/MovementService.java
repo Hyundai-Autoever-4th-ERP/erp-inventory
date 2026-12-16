@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static erp.inventory.stock.domain.StockMovementSpecifications.createdAtBetween;
-import static erp.inventory.stock.domain.StockMovementSpecifications.movementTypeIs;
+import static erp.inventory.stock.domain.StockMovementSpecifications.movementTypeIn;
 import static erp.inventory.stock.domain.StockMovementSpecifications.referenceNoEquals;
 import static erp.inventory.stock.domain.StockMovementSpecifications.skuEquals;
 import static erp.inventory.stock.domain.StockMovementSpecifications.warehouseCodeIn;
@@ -50,8 +50,8 @@ public class MovementService {
         if (request.sku() != null) {
             conditions.add(skuEquals(request.sku()));
         }
-        if (request.movementType() != null) {
-            conditions.add(movementTypeIs(request.movementType()));
+        if (!request.movementTypes().isEmpty()) {
+            conditions.add(movementTypeIn(request.movementTypes()));
         }
         if (request.referenceNo() != null) {
             conditions.add(referenceNoEquals(request.referenceNo()));

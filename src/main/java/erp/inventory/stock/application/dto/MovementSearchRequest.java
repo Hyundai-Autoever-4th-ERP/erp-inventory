@@ -10,7 +10,9 @@ import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Objects;
 
 /*
  * M1. 재고 이동 이력 검색 조건 (쿼리 파라미터).
@@ -26,8 +28,9 @@ public record MovementSearchRequest(
         @Schema(description = "부품 코드 (정확히 일치)", example = "ENG-OIL-0W20-4L")
         String sku,
 
-        @Schema(description = "이동 사유 (INBOUND: 입고, OUTBOUND: 출고, ADJUST: 조정, TRANSFER: 창고 간 이동)")
-        MovementType movementType,  // 없는 값(예: XX)이면 400
+        @Schema(description = "이동 유형 여러 개 (쉼표로 구분하거나 파라미터를 반복. INBOUND: 입고, OUTBOUND: 출고, ADJUST: 조정, TRANSFER: 창고 간 이동). 없으면 전체",
+                example = "INBOUND,OUTBOUND")
+        List<MovementType> movementTypes,  // 없는 값(예: XX)이 하나라도 있으면 400
 
         @Schema(description = "처리 번호 (정확히 일치. 예: 판매 주문 번호)", example = "SO-CURL-0001")
         String referenceNo,
@@ -50,15 +53,21 @@ public record MovementSearchRequest(
 ) {
 
     private static final int DEFAULT_PERIOD_MONTHS = 6;
+    private static final int MAX_PERIOD_DAYS = 365;
     // 받을 수 있는 날짜 범위 (4자리 연도). 범위 밖의 날짜는 시각 계산이나 DB 저장 범위를 넘을 수 있다.
     private static final LocalDate MIN_DATE = LocalDate.of(1, 1, 1);
     private static final LocalDate MAX_DATE = LocalDate.of(9999, 12, 31);
 
     // compact constructor: 값이 필드에 저장되기 전에 정리한다. (검증은 이 다음에 실행된다)
     public MovementSearchRequest {
-        warehouseCodes = (warehouseCodes == null) ? List.of() : warehouseCodes.stream()  // S1과 같은 정리
-                .map(String::strip)
-                .filter(code -> !code.isEmpty())     // "?warehouseCodes=A,,B"의 빈 칸은 무시
+        // 목록 정리. null 요소는 지우지 않고 남겨서 아래 검증(isListElementsPresent)에서 400으로 만든다.
+        // (warehouseCodes[1]=A처럼 앞 번호가 빠지면 Spring이 빈 자리를 null로 채운다. null에 strip()을 부르면 NPE -> 500)
+        warehouseCodes = (warehouseCodes == null) ? List.of() : warehouseCodes.stream()
+                .map(code -> (code == null) ? null : code.strip())
+                .filter(code -> code == null || !code.isEmpty())     // "?warehouseCodes=A,,B"의 빈 칸은 무시
+                .distinct()
+                .toList();  // Stream.toList()는 null 요소를 허용한다 (List.copyOf와 다르게)
+        movementTypes = (movementTypes == null) ? List.of() : movementTypes.stream()
                 .distinct()
                 .toList();
         sku = blankToNull(sku);
@@ -77,6 +86,22 @@ public record MovementSearchRequest(
     @AssertTrue
     public boolean isPeriodValid() {
         return !from.isBefore(MIN_DATE) && !to.isAfter(MAX_DATE) && !from.isAfter(to);
+    }
+
+    // 목록에 빈 자리(null)가 없어야 한다: warehouseCodes[1]=A, movementTypes[1]=INBOUND 처럼 앞 번호가 빠진 요청은 400
+    @AssertTrue
+    public boolean isListElementsPresent() {
+        // contains(null)은 쓰지 않는다: List.of()로 만든 빈 목록은 contains(null)에서 NPE를 던진다
+        return warehouseCodes.stream().noneMatch(Objects::isNull)
+                && movementTypes.stream().noneMatch(Objects::isNull);
+    }
+
+    // 기간은 시작일, 종료일을 포함해 최대 365일 (화면 안내서: 최대 조회 기간 365일, 백엔드 강제)
+    // 양 끝 포함 일수 = DAYS.between + 1 이므로 DAYS.between < 365
+    // 예: 2025-05-01 ~ 2026-04-30 = 365일(통과), 2025-04-30 ~ 2026-04-30 = 366일(400)
+    @AssertTrue
+    public boolean isPeriodWithinMax() {
+        return ChronoUnit.DAYS.between(from, to) < MAX_PERIOD_DAYS;
     }
 
     // S1과 같은 규칙: 건너뛸 행 수(page * size)는 int 최댓값 이하
