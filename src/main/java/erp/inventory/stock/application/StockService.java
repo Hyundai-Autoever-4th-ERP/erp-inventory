@@ -115,23 +115,30 @@ public class StockService {
                 .map(ItemInfo::sku)
                 .collect(Collectors.toSet());
 
-        // 3. 최근 7일 기간: 조회 시각(now)을 한 번만 구해서 시작과 끝을 모두 그 시각 기준으로 정한다
-        //    시작 = now의 한국 날짜에서 6일 전 0시 (오늘 포함 7일), 끝 = now (미래 시각의 이력은 세지 않는다)
-        Instant now = Instant.now();
-        Instant from = now.atZone(TimeZones.KST).toLocalDate()
-                .minusDays(RECENT_ADJUSTMENT_DAYS - 1)
-                .atStartOfDay(TimeZones.KST)
-                .toInstant();
         // 범위는 "전체" 또는 "지점 창고 1개"뿐이다 -> 전체면 null(창고 조건 없음)
         String warehouseCode = warehouseCodes.isEmpty() ? null : warehouseCodes.getFirst();
 
-        // 4. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 최근 7일 조정 건수 (초기 재고 등록 제외)
-        SummarySnapshot snapshot = readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> new SummarySnapshot(
-                findStocks(warehouseCodes),
-                stockMovementRepository.countBetween(
-                        MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, now, warehouseCode)));
+        // 3. DB 조회만 짧은 읽기 트랜잭션으로: 재고 행, 최근 7일 조정 건수 (초기 재고 등록 제외)
+        SummarySnapshot snapshot = readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> {
+            // 3-1. 재고 행: 이 첫 쿼리에서 트랜잭션이 볼 DB 시점(스냅샷)이 정해진다
+            List<Stock> stocks = findStocks(warehouseCodes);
 
-        // 5. 카드 값 계산 (트랜잭션이 끝난 뒤 메모리에서)
+            // 3-2. 최근 7일 기간: 스냅샷이 정해진 "뒤에" 기준 시각(now)을 구한다
+            //      트랜잭션 전에 now를 구하면, now와 첫 쿼리 사이에 커밋된 조정은 재고 행에는 반영되지만
+            //      이력 시각이 now보다 늦어 건수에서 빠진다 (부족 건수는 줄었는데 조정 건수는 그대로)
+            //      스냅샷 뒤에 구하면 스냅샷에 보이는 조정은 모두 now 이전에 기록된 것이라 빠지지 않는다
+            //      시작 = now의 한국 날짜에서 6일 전 0시 (오늘 포함 7일), 끝 = now (미래 시각의 이력은 세지 않는다)
+            Instant now = Instant.now();
+            Instant from = now.atZone(TimeZones.KST).toLocalDate()
+                    .minusDays(RECENT_ADJUSTMENT_DAYS - 1)
+                    .atStartOfDay(TimeZones.KST)
+                    .toInstant();
+            long recentAdjustmentCount = stockMovementRepository.countBetween(
+                    MovementType.ADJUST, INITIAL_STOCK_REFERENCE_NO, from, now, warehouseCode);
+            return new SummarySnapshot(stocks, recentAdjustmentCount);
+        });
+
+        // 4. 카드 값 계산 (트랜잭션이 끝난 뒤 메모리에서)
         //    총 SKU: 범위 안 재고 행의 부품 중 Item에서 활성인 부품 (여러 창고에 있어도 1개)
         long totalSkuCount = snapshot.stocks().stream()
                 .map(Stock::getSku)
