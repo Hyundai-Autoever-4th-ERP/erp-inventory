@@ -93,7 +93,7 @@ class MovementControllerTest {
         insertMovement(HQ, "TEST-PART-A", -10, "OUTBOUND", "SO-M1-001", "HQ001", kst("2026-03-10T10:00"));
         insertMovement(BRANCH, "TEST-PART-A", 10, "INBOUND", "SO-M1-001", "BR001", kst("2026-03-12T14:00"));
         insertMovement(HQ, "TEST-PART-B", 50, "INBOUND", "PO-M1-001", "HQ002", kst("2026-03-31T23:30"));
-        insertMovement(HQ, "TEST-PART-A", -5, "OUTBOUND", "SO-M1-002", "HQ001", kst("2026-04-01T00:30"));
+        insertMovement(HQ, "TEST-PART-A", -5, "OUTBOUND", "SO-M1-002", "HQ001", "김본사", kst("2026-04-01T00:30"));
     }
 
     @Test
@@ -111,6 +111,7 @@ class MovementControllerTest {
                 .andExpect(jsonPath("$.data.content[0].quantityChange").value(-5))
                 .andExpect(jsonPath("$.data.content[0].referenceNo").value("SO-M1-002"))
                 .andExpect(jsonPath("$.data.content[0].performedBy").value("HQ001"))
+                .andExpect(jsonPath("$.data.content[0].performedByName").value("김본사"))
                 .andExpect(jsonPath("$.data.content[0].createdAt").value("2026-04-01T00:30:00+09:00"))  // 한국 시간
                 .andExpect(jsonPath("$.data.content[1].referenceNo").value("PO-M1-001"))     // ④
                 .andExpect(jsonPath("$.data.content[3].movementType").value("ADJUST"));      // ① 가장 오래됨
@@ -495,10 +496,18 @@ class MovementControllerTest {
     // 이력 직접 생성 (기록 시각을 정해서 넣기 위해 SQL로)
     private void insertMovement(String warehouseCode, String sku, int quantityChange, String movementType,
                                 String referenceNo, String performedBy, OffsetDateTime createdAt) {
+        insertMovement(warehouseCode, sku, quantityChange, movementType, referenceNo, performedBy, null, createdAt);
+    }
+
+    private void insertMovement(String warehouseCode, String sku, int quantityChange, String movementType,
+                                String referenceNo, String performedBy, String performedByName,
+                                OffsetDateTime createdAt) {
         jdbcTemplate.update("""
                 INSERT INTO stock_movements
-                    (sku, warehouse_code, quantity_change, movement_type, reference_no, performed_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, sku, warehouseCode, quantityChange, movementType, referenceNo, performedBy, createdAt);
+                    (sku, warehouse_code, quantity_change, movement_type, reference_no, performed_by,
+                     performed_by_name, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, sku, warehouseCode, quantityChange, movementType, referenceNo, performedBy,
+                performedByName, createdAt);
     }
 }

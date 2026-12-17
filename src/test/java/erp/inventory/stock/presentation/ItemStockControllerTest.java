@@ -168,6 +168,7 @@ public class ItemStockControllerTest {
                 .andExpect(jsonPath("$.data.recentMovements[0].movementType").value("OUTBOUND"))
                 .andExpect(jsonPath("$.data.recentMovements[0].quantityChange").value(-4))
                 .andExpect(jsonPath("$.data.recentMovements[0].performedBy").value("TEST001"))
+                .andExpect(jsonPath("$.data.recentMovements[0].performedByName").value("김담당"))
                 .andExpect(jsonPath("$.data.recentMovements[1].referenceNo").value("PO-D-3"))
                 .andExpect(jsonPath("$.data.recentMovements[4].referenceNo").value("ADJ-D-1"));  // 가장 오래된 2건은 빠진다
     }
@@ -268,8 +269,9 @@ public class ItemStockControllerTest {
     private void insertMovement(String warehouseCode, String sku, int quantityChange,
                                 String movementType, String referenceNo, String createdAt) {
         jdbcTemplate.update("""
-                INSERT INTO stock_movements (sku, warehouse_code, quantity_change, movement_type, reference_no, performed_by, created_at)
-                VALUES (?, ?, ?, ?, ?, 'TEST001', ?)
+                INSERT INTO stock_movements
+                    (sku, warehouse_code, quantity_change, movement_type, reference_no, performed_by, performed_by_name, created_at)
+                VALUES (?, ?, ?, ?, ?, 'TEST001', '김담당', ?)
                 """, sku, warehouseCode, quantityChange, movementType, referenceNo, Timestamp.from(Instant.parse(createdAt)));
     }
 }

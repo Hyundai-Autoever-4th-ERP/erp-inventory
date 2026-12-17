@@ -139,7 +139,7 @@ public class OutboundConcurrencyTest {
             List<OutboundItemRequest> items = shuffled.stream()
                     .map(sku -> new OutboundItemRequest(sku, 1))
                     .toList();
-            OutboundRequest request = new OutboundRequest(ref("MANY-" + i), warehouse, "HQ001", items);
+            OutboundRequest request = new OutboundRequest(ref("MANY-" + i), warehouse, "HQ001", null, items);
             futures.add(executor.submit(() -> outboundService.ship(request)));
         }
 
@@ -170,11 +170,11 @@ public class OutboundConcurrencyTest {
     // 입고 API로 테스트 재고를 만든다 (부품마다 같은 수량)
     private void receive(String referenceNo, List<String> skus, int quantity) {
         List<InboundItemRequest> items = skus.stream().map(sku -> new InboundItemRequest(sku, quantity)).toList();
-        inboundService.receive(new InboundRequest(referenceNo, warehouse, "HQ001", items));
+        inboundService.receive(new InboundRequest(referenceNo, warehouse, "HQ001", null, items));
     }
 
     private OutboundRequest request(String referenceNo, String sku, int quantity) {
-        return new OutboundRequest(referenceNo, warehouse, "HQ001", List.of(new OutboundItemRequest(sku, quantity)));
+        return new OutboundRequest(referenceNo, warehouse, "HQ001", null, List.of(new OutboundItemRequest(sku, quantity)));
     }
 
     // 이번 실행 전용 번호 (예: OUT-CON-1a2b3c4d-001)

@@ -18,6 +18,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -168,6 +170,7 @@ public class ReservationControllerTest {
         assertThat(currentStock("PART-A")).isEqualTo(6);
         assertThat(reservedStock("PART-A")).isZero();
         assertThat(quantityChangeSum("SO-RSV-008")).isEqualTo(-4);  // 출고 이력은 한 번만
+        assertThat(performedByNames("SO-RSV-008")).containsExactly("김확정");
     }
 
     @Test
@@ -281,7 +284,7 @@ public class ReservationControllerTest {
     private ResultActions confirm(long reservationId) throws Exception {
         return mockMvc.perform(post(URL + "/" + reservationId + "/confirm")
                 .contentType(MediaType.APPLICATION_JSON).content("""
-                        {"performedBy": "HQ001"}
+                        {"performedBy": "HQ001", "performedByName": "김확정"}
                         """));
     }
 
@@ -335,5 +338,13 @@ public class ReservationControllerTest {
         return jdbcTemplate.queryForObject(
                 "SELECT sum(quantity_change) FROM stock_movements WHERE reference_no = ? AND movement_type = 'OUTBOUND'",
                 Integer.class, referenceNo);
+    }
+
+    // 이 번호로 남은 이력들의 담당자 이름 (sku 순)
+    private List<String> performedByNames(String referenceNo) {
+        entityManager.flush();
+        return jdbcTemplate.queryForList(
+                "SELECT performed_by_name FROM stock_movements WHERE reference_no = ? ORDER BY sku",
+                String.class, referenceNo);
     }
 }

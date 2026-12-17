@@ -146,7 +146,7 @@ public class ReservationConcurrencyTest {
 
         Future<?> cancel = transactionTemplate.execute(status -> {
             // 확정: 아직 커밋 전 (예약 행 락을 잡은 상태)
-            reservationService.confirm(id, new ReservationConfirmRequest("HQ001"));
+            reservationService.confirm(id, new ReservationConfirmRequest("HQ001", null));
 
             // 해제 (다른 스레드)
             Future<?> future = executor.submit(() -> reservationService.cancel(id));
@@ -214,7 +214,7 @@ public class ReservationConcurrencyTest {
 
     private void receive(String referenceNo, List<String> skus, int quantity) {
         List<InboundItemRequest> items = skus.stream().map(sku -> new InboundItemRequest(sku, quantity)).toList();
-        inboundService.receive(new InboundRequest(referenceNo, warehouse, "HQ001", items));
+        inboundService.receive(new InboundRequest(referenceNo, warehouse, "HQ001", null, items));
     }
 
     private ReservationRequest request(String referenceNo, String sku, int quantity) {

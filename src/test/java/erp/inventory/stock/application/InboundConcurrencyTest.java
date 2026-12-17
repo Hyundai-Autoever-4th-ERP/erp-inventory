@@ -142,7 +142,7 @@ public class InboundConcurrencyTest {
             List<InboundItemRequest> items = shuffled.stream()
                     .map(sku -> new InboundItemRequest(sku, 1))
                     .toList();
-            InboundRequest request = new InboundRequest(ref("MANY-" + i), warehouse, "HQ001", items);
+            InboundRequest request = new InboundRequest(ref("MANY-" + i), warehouse, "HQ001", null, items);
 
             futures.add(executor.submit(() -> inboundService.receive(request)));
         }
@@ -242,7 +242,7 @@ public class InboundConcurrencyTest {
     }
 
     private InboundRequest request(String referenceNo, String sku, int quantity) {
-        return new InboundRequest(referenceNo, warehouse, "HQ001", List.of(new InboundItemRequest(sku, quantity)));
+        return new InboundRequest(referenceNo, warehouse, "HQ001", null, List.of(new InboundItemRequest(sku, quantity)));
     }
 
     private int currentStock(String sku) {

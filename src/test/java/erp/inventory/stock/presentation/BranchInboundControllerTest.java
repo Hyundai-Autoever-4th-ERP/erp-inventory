@@ -94,6 +94,9 @@ class BranchInboundControllerTest {
         assertThat(currentStock(BRANCH, "TEST-PART-B")).isEqualTo(5);
         assertThat(currentStock(HQ, "TEST-PART-A")).isEqualTo(90);      // 본사는 출고(I2) 때 이미 -10, 지점 입고로는 안 바뀜
         assertThat(inboundMovementCount("SO-I6-001")).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT performed_by_name FROM stock_movements WHERE reference_no = ? AND movement_type = 'INBOUND'",
+                String.class, "SO-I6-001")).containsOnly("이지점");
     }
 
     @Test
@@ -332,7 +335,7 @@ class BranchInboundControllerTest {
 
     private static String body(String warehouseCode, String items) {
         return """
-                {"receivingWarehouseCode": "%s", "performedBy": "BR001", "items": %s}
+                {"receivingWarehouseCode": "%s", "performedBy": "BR001", "performedByName": "이지점", "items": %s}
                 """.formatted(warehouseCode, items);
     }
 
