@@ -137,4 +137,45 @@ CREATE INDEX IF NOT EXISTS idx_stock_movements_sku_created_at
 CREATE INDEX IF NOT EXISTS idx_stock_movements_warehouse_created_at
     ON stock_movements (warehouse_code, created_at);
 
+-- 업무 변경이 커밋된 뒤에만 전송기가 이 행을 볼 수 있다.
+CREATE TABLE IF NOT EXISTS notification_outbox (
+    event_id VARCHAR(100) PRIMARY KEY,
+    event_type VARCHAR(40) NOT NULL,
+    source_id TEXT NOT NULL,
+    recipient VARCHAR(40),
+    occurred_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    recipients TEXT[],
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'PROCESSING', 'RETRY', 'SENT', 'FAILED')),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    last_error VARCHAR(60)
+);
+
+CREATE INDEX IF NOT EXISTS idx_notification_outbox_due
+    ON notification_outbox (next_attempt_at)
+    WHERE status IN ('PENDING', 'RETRY', 'PROCESSING');
+
+CREATE OR REPLACE FUNCTION enqueue_inventory_notification() RETURNS TRIGGER
+LANGUAGE plpgsql AS '
+BEGIN
+    -- StockStatus와 같은 현재고 기준이다. 예약만 바뀌거나 미만 상태가 이어지면 발송하지 않는다.
+    IF OLD.current_stock >= OLD.safety_stock AND NEW.current_stock < NEW.safety_stock THEN
+        INSERT INTO notification_outbox (event_id, event_type, source_id, occurred_at)
+        VALUES (''STOCK_LOW:'' || gen_random_uuid(), ''STOCK_LOW'',
+                NEW.warehouse_code || ''/'' || NEW.sku, clock_timestamp());
+    END IF;
+    RETURN NEW;
+EXCEPTION WHEN OTHERS THEN
+    -- 알림 저장 장애로 본 업무까지 롤백하지 않는다. 업무 데이터는 로그에 남기지 않는다.
+    RAISE WARNING ''notification_outbox inventory failed (SQLSTATE %)'', SQLSTATE;
+    RETURN NEW;
+END;
+';
+
+CREATE OR REPLACE TRIGGER enqueue_inventory_notification
+    AFTER UPDATE OF current_stock, safety_stock ON stocks
+    FOR EACH ROW EXECUTE FUNCTION enqueue_inventory_notification();
+
 COMMIT;
