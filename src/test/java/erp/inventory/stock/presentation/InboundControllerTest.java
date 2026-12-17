@@ -18,6 +18,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -62,7 +63,7 @@ class InboundControllerTest {
         int before = currentStock("WH-HQ-001", "OIL-FLT-001");
 
         receive("""
-                {"referenceNo": "GR-TEST-001", "warehouseCode": "WH-HQ-001", "performedBy": "HQ001",
+                {"referenceNo": "GR-TEST-001", "warehouseCode": "WH-HQ-001", "performedBy": "HQ001", "performedByName": "김입고",
                  "items": [{"sku": "OIL-FLT-001", "quantity": 5}, {"sku": "%s", "quantity": 3}]}
                 """.formatted(newSku))
                 .andExpect(status().isCreated())
@@ -76,6 +77,7 @@ class InboundControllerTest {
         assertThat(currentStock("WH-HQ-001", "OIL-FLT-001")).isEqualTo(before + 5);
         assertThat(currentStock("WH-HQ-001", newSku)).isEqualTo(3);
         assertThat(inboundMovementCount("GR-TEST-001")).isEqualTo(2);
+        assertThat(performedByNames("GR-TEST-001")).containsOnly("김입고");  // 이동 시점의 이름을 이력에 저장
     }
 
     @Test
@@ -255,5 +257,13 @@ class InboundControllerTest {
         return jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM stock_movements WHERE reference_no = ? AND movement_type = 'INBOUND'",
                 Integer.class, referenceNo);
+    }
+
+    // 이 번호로 남은 이력들의 담당자 이름 (sku 순)
+    private List<String> performedByNames(String referenceNo) {
+        entityManager.flush();
+        return jdbcTemplate.queryForList(
+                "SELECT performed_by_name FROM stock_movements WHERE reference_no = ? ORDER BY sku",
+                String.class, referenceNo);
     }
 }

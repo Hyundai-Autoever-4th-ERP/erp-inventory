@@ -44,6 +44,11 @@ public class StockMovement {
     @Column(name = "performed_by", nullable = false)
     private String performedBy;
 
+    // 처리한 직원 이름 (이동 시점의 이름을 저장. 나중에 이름이 바뀌어도 이력은 그대로)
+    // 이름 없이 들어온 요청과 이 컬럼이 생기기 전의 이력은 null -> 화면은 사번만 보여준다
+    @Column(name = "performed_by_name")
+    private String performedByName;
+
     // 기록 시각. Instant = 시간대와 무관한 UTC 시점 (DB: TIMESTAMPTZ)
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -55,35 +60,38 @@ public class StockMovement {
     private String memo;
 
     private StockMovement(String warehouseCode, String sku, int quantityChange,
-                          MovementType movementType, String referenceNo, String performedBy) {
+                          MovementType movementType, String referenceNo,
+                          String performedBy, String performedByName) {
         this.warehouseCode = warehouseCode;
         this.sku = sku;
         this.quantityChange = quantityChange;
         this.movementType = movementType;
         this.referenceNo = referenceNo;
         this.performedBy = performedBy;
+        this.performedByName = (performedByName == null || performedByName.isBlank()) ? null : performedByName.strip();
         this.createdAt = Instant.now();
     }
 
     // 입고 이력 생성. 입고는 항상 +수량이다.
     public static StockMovement inbound(String warehouseCode, String sku, int quantity,
-                                        String referenceNo, String performedBy) {
+                                        String referenceNo, String performedBy, String performedByName) {
         return new StockMovement(warehouseCode, sku, quantity,
-                MovementType.INBOUND, referenceNo, performedBy);
+                MovementType.INBOUND, referenceNo, performedBy, performedByName);
     }
 
     // 출고 이력: 변화량은 음수(-quantity)로 기록한다. (이력의 합계 = 현재고)
     public static StockMovement outbound(String warehouseCode, String sku, int quantity,
-                                         String referenceNo, String performedBy) {
+                                         String referenceNo, String performedBy, String performedByName) {
         return new StockMovement(warehouseCode, sku, -quantity,
-                MovementType.OUTBOUND, referenceNo, performedBy);
+                MovementType.OUTBOUND, referenceNo, performedBy, performedByName);
     }
 
     // 재고 조정 이력 (A1): 변화량은 +/- 그대로, 조정 번호, 사유, 메모를 함께 기록한다
     public static StockMovement adjust(String warehouseCode, String sku, int quantityChange, String adjustmentNo,
-                                       String performedBy, AdjustmentReason reason, String memo) {
+                                       String performedBy, String performedByName,
+                                       AdjustmentReason reason, String memo) {
         StockMovement movement = new StockMovement(warehouseCode, sku, quantityChange,
-                MovementType.ADJUST, adjustmentNo, performedBy);
+                MovementType.ADJUST, adjustmentNo, performedBy, performedByName);
         movement.reason = reason;
         movement.memo = memo;
         return movement;

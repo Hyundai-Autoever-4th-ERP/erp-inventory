@@ -17,6 +17,7 @@ public record InboundRequest(
         @NotBlank String referenceNo,    // 입고 처리 번호. 입고 1건마다 고유 (중복 요청 판별 키)
         @NotBlank String warehouseCode,  // 입고 창고 코드 (활성 본사 창고만 허용 -> 서비스에서 검사)
         @NotBlank String performedBy,    // 처리한 직원 사번
+        String performedByName,           // 처리한 직원 이름 (선택. 이력 담당자 칸 표시용, 없으면 null)
 
         // @NotEmpty: null과 빈 목록([]) 모두 거부
         // List<@NotNull @Valid ...>: 목록 "안의 각 원소"에 규칙 적용

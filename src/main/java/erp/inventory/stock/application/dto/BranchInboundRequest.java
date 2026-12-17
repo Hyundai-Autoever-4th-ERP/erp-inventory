@@ -14,6 +14,7 @@ import java.util.List;
 public record BranchInboundRequest(
         @NotBlank String receivingWarehouseCode,  // 받는 지점 창고 코드
         @NotBlank String performedBy,             // 입고를 확인한 직원 사번
+        String performedByName,           // 처리한 직원 이름 (선택. 이력 담당자 칸 표시용, 없으면 null)
         @NotEmpty List<@NotNull @Valid BranchInboundItemRequest> items  // 출고된 부품마다 한 줄 (못 받은 부품은 0)
 ) {
 }
