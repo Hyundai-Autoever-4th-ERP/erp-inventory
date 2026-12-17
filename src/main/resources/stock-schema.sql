@@ -51,6 +51,13 @@ ALTER TABLE inbound_receipts ADD COLUMN IF NOT EXISTS warehouse_code TEXT;
 ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS reason TEXT;
 ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS memo TEXT;
 
+-- 처리한 직원 이름: 이동 시점의 이름을 저장한다 (구매주문 createdByName과 같은 방식. 나중에 이름이 바뀌어도 이력은 그대로)
+-- 이 컬럼이 생기기 전의 이력과 이름 없이 들어온 내부 요청은 NULL (화면은 사번만 표시)
+-- 초기 재고(SYSTEM)는 이름을 알 수 있으므로 기존 행도 "시스템"으로 채운다
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS performed_by_name TEXT;
+UPDATE stock_movements SET performed_by_name = '시스템'
+WHERE performed_by = 'SYSTEM' AND performed_by_name IS NULL;
+
 -- ===== 재고 조정 처리 기록 (A1 멱등성) =====
 -- 요청 키(화면이 저장 버튼을 처음 누를 때 만든 값)당 한 행. inbound_receipts와 같은 원리로 같은 요청은 한 번만 반영한다.
 -- 재요청이 왔을 때 처음 요청과 내용이 같은지 비교하려고 요청 내용도 함께 저장한다.

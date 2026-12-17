@@ -46,7 +46,8 @@ public record ItemStockResponse(
             MovementType movementType,     // 구분 (INBOUND, OUTBOUND, ADJUST ...)
             int quantityChange,            // 수량 (+ 증가, - 감소)
             String referenceNo,            // 처리 번호 (발주 번호, 주문 번호 등)
-            String performedBy             // 담당자 (사번. 시스템 처리는 SYSTEM)
+            String performedBy,            // 담당자 사번 (시스템 처리는 SYSTEM)
+            String performedByName         // 담당자 이름 (이동 시점 이름. 시스템 처리는 "시스템", 모르면 null)
     ) {
     }
 
@@ -70,7 +71,8 @@ public record ItemStockResponse(
                         movement.getMovementType(),
                         movement.getQuantityChange(),
                         movement.getReferenceNo(),
-                        movement.getPerformedBy()))
+                        movement.getPerformedBy(),
+                        movement.getPerformedByName()))
                 .toList();
         // mapToLong: int 합계가 넘치지 않도록 long으로 더한다
         long totalCurrentStock = stocks.stream().mapToLong(Stock::getCurrentStock).sum();

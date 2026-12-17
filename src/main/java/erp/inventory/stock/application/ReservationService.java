@@ -132,7 +132,7 @@ public class ReservationService {
             stock.confirmReservation(quantity);
             movements.add(StockMovement.outbound(
                     reservation.getWarehouseCode(), stock.getSku(), quantity,
-                    reservation.getReferenceNo(), request.performedBy()));
+                    reservation.getReferenceNo(), request.performedBy(), request.performedByName()));
         }
         stockMovementRepository.saveAll(movements);
 

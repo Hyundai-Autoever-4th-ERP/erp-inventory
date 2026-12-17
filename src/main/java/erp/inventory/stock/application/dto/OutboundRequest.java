@@ -16,6 +16,7 @@ public record OutboundRequest(
         @NotBlank String referenceNo,       // 출고 번호 (예: 판매 주문 번호 SO-2026-0001). 출고 1건마다 고유
         @NotBlank String warehouseCode,     // 출고 창고 코드 (활성 본사 창고만 허용 -> 서비스에서 검사)
         @NotBlank String performedBy,       // 처리한 직원 사번
+        String performedByName,           // 처리한 직원 이름 (선택. 이력 담당자 칸 표시용, 없으면 null)
         @NotEmpty List<@NotNull @Valid OutboundItemRequest> items
 ) {
 }

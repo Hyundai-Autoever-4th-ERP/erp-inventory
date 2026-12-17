@@ -818,8 +818,9 @@ inserted AS (
     ON CONFLICT (warehouse_code, sku) DO NOTHING
     RETURNING sku, warehouse_code, current_stock  -- 새로 들어간 행만 돌려준다
 )
-INSERT INTO stock_movements (sku, warehouse_code, quantity_change, movement_type, reference_no, performed_by, created_at)
-SELECT sku, warehouse_code, current_stock, 'ADJUST', 'INITIAL-STOCK', 'SYSTEM', now()
+INSERT INTO stock_movements (sku, warehouse_code, quantity_change, movement_type, reference_no, performed_by,
+                             performed_by_name, created_at)
+SELECT sku, warehouse_code, current_stock, 'ADJUST', 'INITIAL-STOCK', 'SYSTEM', '시스템', now()
 FROM inserted
 WHERE current_stock > 0;  -- 변동량 0인 이력은 남기지 않는다 (재고 0인 49행 제외)
 

@@ -143,12 +143,12 @@ public class AdjustmentService {
             throw new BusinessException(ErrorCode.NO_STOCK_CHANGE);
         }
 
-        // 6. 현재고 변경(변경 감지로 커밋 시 UPDATE) + 조정 이력 저장
+        // 6. 현재고 변경(변경 감지로 커밋 시 UPDATE) + 조정 이력 저장 (처리자 사번, 이름은 로그인 토큰에서)
         int quantityChange = Math.toIntExact(target - previous);
         stock.adjust(quantityChange);
         StockMovement movement = stockMovementRepository.save(StockMovement.adjust(
                 warehouseCode, sku, quantityChange, adjustmentNo,
-                loginUser.employeeId(), request.reason(), request.memo()));
+                loginUser.employeeId(), loginUser.name(), request.reason(), request.memo()));
 
         return new AdjustmentResult(true, AdjustmentResponse.of(request.type(), previous, movement, stock));
     }
