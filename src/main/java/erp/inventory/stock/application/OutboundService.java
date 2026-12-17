@@ -86,7 +86,7 @@ public class OutboundService {
             stock.decrease(quantity);
             movements.add(StockMovement.outbound(
                     request.warehouseCode(), stock.getSku(), quantity,
-                    request.referenceNo(), request.performedBy()));
+                    request.referenceNo(), request.performedBy(), request.performedByName()));
         }
         stockMovementRepository.saveAll(movements);
 
@@ -101,7 +101,7 @@ public class OutboundService {
     }
 
     // 이미 처리된 출고와 요청 내용(창고, sku별 수량)이 같은가
-    // performedBy는 비교하지 않는다: 처리자가 달라도 같은 출고의 재시도로 본다
+    // performedBy, performedByName은 비교하지 않는다: 처리자가 달라도 같은 출고의 재시도로 본다
     private boolean isSameOutbound(List<StockMovement> shipped, String warehouseCode, Map<String, Integer> quantityBySku) {
         Map<String, Integer> shippedQuantityBySku = new TreeMap<>();
         for (StockMovement movement : shipped) {

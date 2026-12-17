@@ -17,6 +17,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -63,7 +65,7 @@ public class OutboundControllerTest {
     @DisplayName("출고하면 201과 함께 현재고가 줄고, 이력은 음수, 응답 수량은 양수로 기록된다")
     void ship() throws Exception {
         ship("""
-                {"referenceNo": "SO-TEST-001", "warehouseCode": "WH-HQ-905", "performedBy": "HQ001",
+                {"referenceNo": "SO-TEST-001", "warehouseCode": "WH-HQ-905", "performedBy": "HQ001", "performedByName": "김출고",
                  "items": [{"sku": "PART-B", "quantity": 2}, {"sku": "PART-A", "quantity": 4}]}
                 """)
                 .andExpect(status().isCreated())
@@ -77,6 +79,21 @@ public class OutboundControllerTest {
         assertThat(currentStock("PART-A")).isEqualTo(6);
         assertThat(currentStock("PART-B")).isEqualTo(8);   // 가용 2를 모두 출고 -> 예약분 8만 남음
         assertThat(quantityChangeSum("SO-TEST-001")).isEqualTo(-6);  // 이력은 음수로 기록
+        assertThat(performedByNames("SO-TEST-001")).containsExactly("김출고", "김출고");
+    }
+
+    @Test
+    @DisplayName("담당자 이름은 선택이다: 없거나 공백이면 이름 없이(null) 출고된다")
+    void shipWithoutPerformedByName() throws Exception {
+        ship(body("SO-TEST-NAME-1", WH, "PART-A", 1)).andExpect(status().isCreated());
+        ship("""
+                {"referenceNo": "SO-TEST-NAME-2", "warehouseCode": "WH-HQ-905", "performedBy": "HQ001", "performedByName": "  ",
+                 "items": [{"sku": "PART-A", "quantity": 1}]}
+                """)
+                .andExpect(status().isCreated());
+
+        assertThat(performedByNames("SO-TEST-NAME-1")).containsExactly((String) null);
+        assertThat(performedByNames("SO-TEST-NAME-2")).containsExactly((String) null);
     }
 
     @Test
@@ -213,5 +230,13 @@ public class OutboundControllerTest {
         return jdbcTemplate.queryForObject(
                 "SELECT sum(quantity_change) FROM stock_movements WHERE reference_no = ? AND movement_type = 'OUTBOUND'",
                 Integer.class, referenceNo);
+    }
+
+    // 이 번호로 남은 이력들의 담당자 이름 (sku 순)
+    private List<String> performedByNames(String referenceNo) {
+        entityManager.flush();
+        return jdbcTemplate.queryForList(
+                "SELECT performed_by_name FROM stock_movements WHERE reference_no = ? ORDER BY sku",
+                String.class, referenceNo);
     }
 }

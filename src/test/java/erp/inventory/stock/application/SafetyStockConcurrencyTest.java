@@ -87,7 +87,7 @@ class SafetyStockConcurrencyTest {
             int safetyStock = i;
             // 입고 +1과 안전재고 설정을 번갈아 넣는다
             futures.add(executor.submit(() -> inboundService.receive(new InboundRequest(
-                    referenceNo, warehouse, "HQ001", List.of(new InboundItemRequest(PART, 1))))));
+                    referenceNo, warehouse, "HQ001", null, List.of(new InboundItemRequest(PART, 1))))));
             futures.add(executor.submit(() -> safetyStockService.setSafetyStock(staff,
                     new SafetyStockRequest(warehouse, PART, safetyStock))));
         }
@@ -113,7 +113,7 @@ class SafetyStockConcurrencyTest {
         for (int i = 1; i <= ROUNDS; i++) {
             String referenceNo = "PO-SAFE-KEEP-" + runId + "-" + i;
             futures.add(executor.submit(() -> inboundService.receive(new InboundRequest(
-                    referenceNo, warehouse, "HQ001", List.of(new InboundItemRequest(PART, 1))))));
+                    referenceNo, warehouse, "HQ001", null, List.of(new InboundItemRequest(PART, 1))))));
             // 모든 설정 요청이 같은 값이라 어느 것이 마지막에 끝나도 결과는 20이어야 한다
             futures.add(executor.submit(() -> safetyStockService.setSafetyStock(staff,
                     new SafetyStockRequest(warehouse, PART, 20))));

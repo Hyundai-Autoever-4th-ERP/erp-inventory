@@ -84,7 +84,8 @@ public class InboundService {
 
         // 4. 재고 증가 + 입고 이력 저장 (I6과 같은 코드 -> increaseStocks)
         List<StockMovement> movements = increaseStocks(
-                request.warehouseCode(), quantityBySku, request.referenceNo(), request.performedBy());
+                request.warehouseCode(), quantityBySku, request.referenceNo(),
+                request.performedBy(), request.performedByName());
 
         // 5. 처음 반영했으므로 201
         return new InboundResult(true, InboundResponse.from(movements));
@@ -136,7 +137,8 @@ public class InboundService {
 
         // 7. 지점 재고 증가 + 입고 이력 저장 (I1과 같은 코드)
         List<StockMovement> movements = increaseStocks(
-                request.receivingWarehouseCode(), increaseBySku, referenceNo, request.performedBy());
+                request.receivingWarehouseCode(), increaseBySku, referenceNo,
+                request.performedBy(), request.performedByName());
 
         // 8. 처음 반영했으므로 201
         return new BranchInboundResult(true, BranchInboundResponse.of(
@@ -146,7 +148,7 @@ public class InboundService {
     // 재고 증가 + 입고 이력 저장 (I1, I6 공통). quantityBySku: sku 순(TreeMap), 수량 > 0
     // 반환: 저장한 입고 이력 (sku 순)
     private List<StockMovement> increaseStocks(String warehouseCode, Map<String, Integer> quantityBySku,
-                                               String referenceNo, String performedBy) {
+                                               String referenceNo, String performedBy, String performedByName) {
         if (quantityBySku.isEmpty()) {
             return List.of();  // 늘릴 부품이 없음 (I6에서 모든 부품을 0개 받은 경우)
         }
@@ -164,7 +166,8 @@ public class InboundService {
         for (Stock stock : stocks) {
             int quantity = quantityBySku.get(stock.getSku());
             stock.increase(quantity);
-            movements.add(StockMovement.inbound(warehouseCode, stock.getSku(), quantity, referenceNo, performedBy));
+            movements.add(StockMovement.inbound(
+                    warehouseCode, stock.getSku(), quantity, referenceNo, performedBy, performedByName));
         }
         stockMovementRepository.saveAll(movements);
         return movements;
@@ -181,7 +184,7 @@ public class InboundService {
     //         기록된 창고가 없는 번호(컬럼 추가 전 번호, 배포 전환 중 구버전이 처리한 번호)는 입고 이력의 창고로 비교한다.
     //         이력도 없으면 창고를 알 수 없으므로 다른 것으로 본다 -> 409
     //   수량: 입고 이력의 sku별 수량과 비교. quantityBySku는 0개 품목을 뺀 것 (이력에도 0개 품목은 없다)
-    // performedBy는 비교하지 않는다: 처리자가 달라도 같은 입고의 재시도로 본다
+    // performedBy, performedByName은 비교하지 않는다: 처리자가 달라도 같은 입고의 재시도로 본다
     private boolean isSameInbound(String referenceNo, String warehouseCode,
                                   List<StockMovement> received, Map<String, Integer> quantityBySku) {
         String receivedWarehouseCode = inboundReceiptRepository.findById(referenceNo)

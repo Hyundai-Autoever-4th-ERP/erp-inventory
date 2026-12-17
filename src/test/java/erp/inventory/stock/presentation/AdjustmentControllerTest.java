@@ -120,6 +120,7 @@ class AdjustmentControllerTest {
         assertThat(movement.get("reason")).isEqualTo("MISSING_INBOUND");
         assertThat(movement.get("memo")).isEqualTo("3월 입고분 누락");
         assertThat(movement.get("performed_by")).isEqualTo("TEST001");
+        assertThat(movement.get("performed_by_name")).isEqualTo("테스터");  // 로그인 토큰의 이름
         assertThat((String) movement.get("reference_no")).startsWith("ADJ-");
     }
 
