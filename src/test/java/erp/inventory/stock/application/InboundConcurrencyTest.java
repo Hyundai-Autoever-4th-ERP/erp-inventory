@@ -3,8 +3,9 @@ package erp.inventory.stock.application;
 
 import erp.inventory.global.exception.BusinessException;
 import erp.inventory.global.exception.ErrorCode;
-import erp.inventory.stock.application.dto.InboundItemRequest;
-import erp.inventory.stock.application.dto.InboundRequest;
+import erp.inventory.stock.application.dto.inbound.InboundItemRequest;
+import erp.inventory.stock.application.dto.inbound.InboundRequest;
+import erp.inventory.stock.application.dto.inbound.InboundResult;
 import erp.inventory.warehouse.application.WarehouseService;
 import erp.inventory.warehouse.application.dto.WarehouseCreateRequest;
 import erp.inventory.warehouse.application.dto.WarehouseUpdateRequest;

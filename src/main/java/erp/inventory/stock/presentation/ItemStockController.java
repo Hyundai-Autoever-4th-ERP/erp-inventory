@@ -4,7 +4,7 @@ import erp.inventory.global.auth.AuthUser;
 import erp.inventory.global.auth.LoginUser;
 import erp.inventory.global.response.ApiResponse;
 import erp.inventory.stock.application.StockService;
-import erp.inventory.stock.application.dto.ItemStockResponse;
+import erp.inventory.stock.application.dto.stock.ItemStockResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
