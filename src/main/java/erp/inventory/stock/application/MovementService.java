@@ -4,11 +4,11 @@ import erp.inventory.client.item.ItemClient;
 import erp.inventory.client.item.ItemInfo;
 import erp.inventory.global.auth.AuthUser;
 import erp.inventory.global.response.PageResponse;
-import erp.inventory.stock.application.dto.MovementResponse;
-import erp.inventory.stock.application.dto.MovementSearchRequest;
-import erp.inventory.stock.application.dto.MovementSort;
-import erp.inventory.stock.domain.StockMovement;
-import erp.inventory.stock.domain.StockMovementRepository;
+import erp.inventory.stock.application.dto.movement.MovementResponse;
+import erp.inventory.stock.application.dto.movement.MovementSearchRequest;
+import erp.inventory.stock.application.dto.movement.MovementSort;
+import erp.inventory.stock.domain.movement.StockMovement;
+import erp.inventory.stock.domain.movement.StockMovementRepository;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
 import lombok.RequiredArgsConstructor;
@@ -29,12 +29,12 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-import static erp.inventory.stock.domain.StockMovementSpecifications.createdAtBetween;
-import static erp.inventory.stock.domain.StockMovementSpecifications.keywordMatches;
-import static erp.inventory.stock.domain.StockMovementSpecifications.movementTypeIn;
-import static erp.inventory.stock.domain.StockMovementSpecifications.referenceNoEquals;
-import static erp.inventory.stock.domain.StockMovementSpecifications.skuEquals;
-import static erp.inventory.stock.domain.StockMovementSpecifications.warehouseCodeIn;
+import static erp.inventory.stock.domain.movement.StockMovementSpecifications.createdAtBetween;
+import static erp.inventory.stock.domain.movement.StockMovementSpecifications.keywordMatches;
+import static erp.inventory.stock.domain.movement.StockMovementSpecifications.movementTypeIn;
+import static erp.inventory.stock.domain.movement.StockMovementSpecifications.referenceNoEquals;
+import static erp.inventory.stock.domain.movement.StockMovementSpecifications.skuEquals;
+import static erp.inventory.stock.domain.movement.StockMovementSpecifications.warehouseCodeIn;
 
 /*
  * 재고 이동 이력 조회 서비스.

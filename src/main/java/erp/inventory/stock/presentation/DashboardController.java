@@ -5,7 +5,7 @@ import erp.inventory.global.auth.LoginUser;
 import erp.inventory.global.auth.Role;
 import erp.inventory.global.response.ApiResponse;
 import erp.inventory.stock.application.StockService;
-import erp.inventory.stock.application.dto.DashboardStockKpiResponse;
+import erp.inventory.stock.application.dto.dashboard.DashboardStockKpiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;

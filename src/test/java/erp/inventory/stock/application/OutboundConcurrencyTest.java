@@ -2,10 +2,11 @@ package erp.inventory.stock.application;
 
 import erp.inventory.global.exception.BusinessException;
 import erp.inventory.global.exception.ErrorCode;
-import erp.inventory.stock.application.dto.InboundItemRequest;
-import erp.inventory.stock.application.dto.InboundRequest;
-import erp.inventory.stock.application.dto.OutboundItemRequest;
-import erp.inventory.stock.application.dto.OutboundRequest;
+import erp.inventory.stock.application.dto.inbound.InboundItemRequest;
+import erp.inventory.stock.application.dto.inbound.InboundRequest;
+import erp.inventory.stock.application.dto.outbound.OutboundItemRequest;
+import erp.inventory.stock.application.dto.outbound.OutboundRequest;
+import erp.inventory.stock.application.dto.outbound.OutboundResult;
 import erp.inventory.warehouse.application.WarehouseService;
 import erp.inventory.warehouse.application.dto.WarehouseCreateRequest;
 import erp.inventory.warehouse.domain.WarehouseType;
