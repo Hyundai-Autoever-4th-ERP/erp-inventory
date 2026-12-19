@@ -65,6 +65,21 @@ class WarehouseControllerTest {
     }
 
     @Test
+    @DisplayName("판매 승인 시 활성 지점과 공급 본사가 모두 유효한 경우에만 본사 코드를 반환한다")
+    void supplyWarehouse() throws Exception {
+        String url = "/internal/inventory/supply-warehouse";
+        mockMvc.perform(get(url).param("branchCode", "WH-BR-001"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value("WH-HQ-001"));
+        mockMvc.perform(get(url).param("branchCode", "WH-HQ-001")).andExpect(status().isNotFound());
+        jdbcTemplate.update("UPDATE warehouses SET active = false WHERE code = 'WH-HQ-001'");
+        mockMvc.perform(get(url).param("branchCode", "WH-BR-001"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("WAREHOUSE_NOT_FOUND"));
+        jdbcTemplate.update("UPDATE warehouses SET active = true WHERE code = 'WH-HQ-001'");
+        jdbcTemplate.update("UPDATE warehouses SET active = false WHERE code = 'WH-BR-001'");
+        mockMvc.perform(get(url).param("branchCode", "WH-BR-001")).andExpect(status().isNotFound());
+    }
+
+    @Test
     @DisplayName("GET /api/inventory/warehouses 요청 시 창고 목록을 JSON 배열로 응답한다")
     void getWarehouses() throws Exception {
         mockMvc.perform(get("/api/inventory/warehouses"))                // GET 요청 보내기

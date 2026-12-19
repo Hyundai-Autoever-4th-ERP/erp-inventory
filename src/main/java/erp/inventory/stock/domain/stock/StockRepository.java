@@ -16,8 +16,18 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     // WHERE warehouse_code IN (...) : 재고 목록(S1)에서 조회할 창고들의 재고
     List<Stock> findAllByWarehouseCodeIn(Collection<String> warehouseCodes);
 
-    // WHERE sku = ? ORDER BY warehouse_code : 부품 상세(S3)의 창고별 재고
-    List<Stock> findAllBySkuOrderByWarehouseCodeAsc(String sku);
+    interface WarehouseStockRow {
+        Stock getStock();
+        String getWarehouseName();
+    }
+
+    @Query("""
+            select s as stock, w.name as warehouseName
+            from Stock s join Warehouse w on w.code = s.warehouseCode
+            where s.sku = :sku and (:warehouseCode is null or s.warehouseCode = :warehouseCode)
+            order by s.warehouseCode
+            """)
+    List<WarehouseStockRow> findItemStocks(@Param("sku") String sku, @Param("warehouseCode") String warehouseCode);
 
     // 창고, 부품으로 재고 행 하나 (재고 조정 재요청의 응답용. 잠그지 않는 일반 조회)
     Optional<Stock> findByWarehouseCodeAndSku(String warehouseCode, String sku);
@@ -46,6 +56,26 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
             """, nativeQuery = true)
     int addInboundQuantities(@Param("warehouseCode") String warehouseCode,
                              @Param("skus") String[] skus, @Param("quantities") Integer[] quantities);
+
+    // 입고와 같은 SKU 순으로 잠그고 예약 수량과 현재고를 함께 차감한다.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            WITH locked AS (
+                SELECT s.id, i.quantity
+                FROM stocks s
+                JOIN reservation_items i ON i.sku = s.sku
+                WHERE i.reservation_id = :reservationId AND s.warehouse_code = :warehouseCode
+                ORDER BY s.sku
+                FOR NO KEY UPDATE OF s
+            )
+            UPDATE stocks s
+            SET current_stock = s.current_stock - l.quantity,
+                reserved_stock = s.reserved_stock - l.quantity
+            FROM locked l
+            WHERE s.id = l.id AND s.reserved_stock >= l.quantity AND s.current_stock >= l.quantity
+            """, nativeQuery = true)
+    int deductReservedStock(@Param("reservationId") Long reservationId,
+                            @Param("warehouseCode") String warehouseCode);
 
     // 한 창고의 여러 부품 재고를 sku 순으로 비관적 락 조회 (SELECT ... ORDER BY sku FOR UPDATE)
     // 모든 요청이 같은 순서(sku 오름차순)로 잠그므로 서로 엇갈려 기다리는 데드락이 생기지 않는다.
