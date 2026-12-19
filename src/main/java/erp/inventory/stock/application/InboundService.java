@@ -16,7 +16,6 @@ import erp.inventory.stock.domain.movement.StockMovement;
 import erp.inventory.stock.domain.movement.StockMovementRepository;
 import erp.inventory.stock.domain.receipt.InboundReceipt;
 import erp.inventory.stock.domain.receipt.InboundReceiptRepository;
-import erp.inventory.stock.domain.stock.Stock;
 import erp.inventory.stock.domain.stock.StockRepository;
 import erp.inventory.warehouse.domain.Warehouse;
 import erp.inventory.warehouse.domain.WarehouseRepository;
@@ -161,21 +160,21 @@ public class InboundService {
             return List.of();  // 늘릴 부품이 없음 (I6에서 모든 부품을 0개 받은 경우)
         }
 
-        // 재고 행 보장: 처음 입고되는 부품은 행이 없어서 잠글 수 없으므로 먼저 만든다 (sku 순)
-        for (String sku : quantityBySku.keySet()) {
-            stockRepository.insertIfAbsent(warehouseCode, sku);
-        }
-
-        // 재고 행 비관적 락 (sku 순, SELECT ... FOR UPDATE) -> 갱신 손실, 데드락 방지
-        List<Stock> stocks = stockRepository.findAllForUpdate(warehouseCode, quantityBySku.keySet());
-
-        // 재고 증가 + 입고 이력 (재고는 변경 감지로 커밋 시 UPDATE)
-        List<StockMovement> movements = new ArrayList<>();
-        for (Stock stock : stocks) {
-            int quantity = quantityBySku.get(stock.getSku());
-            stock.increase(quantity);
+        List<StockMovement> movements = new ArrayList<>(quantityBySku.size());
+        for (Map.Entry<String, Integer> entry : quantityBySku.entrySet()) {
+            String sku = entry.getKey();
+            int quantity = entry.getValue();
+            if (quantity <= 0) {
+                throw new IllegalArgumentException("입고 수량은 1 이상이어야 합니다: " + quantity);
+            }
             movements.add(StockMovement.inbound(
-                    warehouseCode, stock.getSku(), quantity, referenceNo, performedBy, performedByName));
+                    warehouseCode, sku, quantity, referenceNo, performedBy, performedByName));
+        }
+        // 같은 TreeMap 순서로 품목과 수량을 짝지어 한 번에 반영한다.
+        int updated = stockRepository.addInboundQuantities(warehouseCode,
+                quantityBySku.keySet().toArray(String[]::new), quantityBySku.values().toArray(Integer[]::new));
+        if (updated != quantityBySku.size()) {
+            throw new IllegalStateException("재고 반영 건수가 입고 품목 수와 일치하지 않습니다.");
         }
         stockMovementRepository.saveAll(movements);
         return movements;

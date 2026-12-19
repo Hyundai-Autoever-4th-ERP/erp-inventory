@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
 
 /*
  * 재고 엔티티. 창고(warehouseCode) x 부품(sku) 한 쌍당 한 행.
- * 행 생성은 레포지토리의 insertIfAbsent(INSERT ... ON CONFLICT DO NOTHING)가 담당하므로
+ * 행 생성은 재고 조정과 입고 시 레포지토리의 INSERT ... ON CONFLICT가 담당하므로
  * 생성자/팩토리 메서드를 두지 않는다.
  */
 @Entity
@@ -52,15 +52,6 @@ public class Stock {
     // 재고 상태 (GONE / WARN / OK). 저장하지 않고 계산한다.
     public StockStatus getStatus() {
         return StockStatus.of(currentStock, safetyStock);
-    }
-
-    // 입고: 현재고 증가.
-    // 수량 검증은 요청 DTO에서 하지만, 엔티티도 스스로 잘못된 상태가 되지 않게 한 번 더 막는다.
-    public void increase(int quantity) {
-        if (quantity <= 0) {
-            throw new IllegalArgumentException("입고 수량은 1 이상이어야 합니다: " + quantity);
-        }
-        this.currentStock += quantity;
     }
 
     // 출고: 현재고 감소.

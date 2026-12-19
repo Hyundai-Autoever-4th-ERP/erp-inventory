@@ -16,6 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -78,6 +79,47 @@ public class InboundConcurrencyTest {
         jdbcTemplate.update("DELETE FROM stock_movements WHERE warehouse_code = ?", warehouse);
         jdbcTemplate.update("DELETE FROM stocks WHERE warehouse_code = ?", warehouse);
         jdbcTemplate.update("DELETE FROM warehouses WHERE code = ?", warehouse);
+    }
+
+    @Test
+    @DisplayName("한 품목의 수량이 범위를 넘으면 다른 품목과 입고 번호도 함께 롤백된다")
+    void rollbackEveryLineOnOverflow() {
+        inboundService.receive(request(ref("full"), "PART-B", Integer.MAX_VALUE));
+        InboundRequest incoming = new InboundRequest(ref("overflow"), warehouse, "HQ001", null, List.of(
+                new InboundItemRequest("PART-A", 2), new InboundItemRequest("PART-B", 1)));
+
+        assertThatThrownBy(() -> inboundService.receive(incoming))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(currentStock("PART-B")).isEqualTo(Integer.MAX_VALUE);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM stocks WHERE warehouse_code = ? AND sku = 'PART-A'",
+                Integer.class, warehouse)).isZero();
+        assertThat(receiptCount(ref("overflow"))).isZero();
+        assertThat(inboundMovementCount(ref("overflow"))).isZero();
+    }
+
+    @Test
+    @DisplayName("기존 재고와 신규 부품을 함께 입고하면 품목별로 한 번만 더하고 예약·안전 재고와 위치를 유지한다")
+    void addNewAndExistingStocksOnce() {
+        inboundService.receive(request(ref("seed"), "PART-B", 10));
+        jdbcTemplate.update("""
+                UPDATE stocks SET reserved_stock = 3, safety_stock = 4, location = 'A-12'
+                WHERE warehouse_code = ? AND sku = 'PART-B'
+                """, warehouse);
+        InboundRequest incoming = new InboundRequest(ref("mix"), warehouse, "HQ001", null, List.of(
+                new InboundItemRequest("PART-B", 7), new InboundItemRequest("PART-A", 2)));
+
+        assertThat(inboundService.receive(incoming).created()).isTrue();
+        assertThat(inboundService.receive(incoming).created()).isFalse();
+
+        assertThat(currentStock("PART-A")).isEqualTo(2);
+        assertThat(currentStock("PART-B")).isEqualTo(17);
+        assertThat(inboundMovementCount(ref("mix"))).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM stocks WHERE warehouse_code = ? AND sku = 'PART-B'
+                AND reserved_stock = 3 AND safety_stock = 4 AND location = 'A-12'
+                """, Integer.class, warehouse)).isEqualTo(1);
     }
 
     @Test
