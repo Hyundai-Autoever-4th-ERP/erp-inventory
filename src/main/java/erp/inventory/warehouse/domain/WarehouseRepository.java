@@ -25,6 +25,13 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
     // WHERE code = ? : 공급 창고를 코드로 찾기 (없을 수 있으니 Optional)
     Optional<Warehouse> findByCode(String code);
 
+    @Query("""
+            select h.code from Warehouse b join Warehouse h on h.code = b.supplyWarehouseCode
+            where b.code = :branchCode and b.type = BRANCH and b.active = true
+              and h.type = HQ and h.active = true
+            """)
+    Optional<String> findActiveSupplyCode(@Param("branchCode") String branchCode);
+
     // 이 코드를 공급 창고로 쓰는 "활성" 창고가 있는지 확인 (본사 비활성화 가능 여부 검사용)
     // SELECT 1 ... WHERE supply_warehouse_code = ? AND active = true
     boolean existsBySupplyWarehouseCodeAndActiveTrue(String supplyWarehouseCode);

@@ -181,17 +181,19 @@ public class StockService {
         //    -> 두 쿼리 사이에 입고가 커밋되면 "현재고 10 + 최근 이동에 +5"처럼 서로 다른 시점이 섞인다.
         //    REPEATABLE_READ는 트랜잭션의 첫 쿼리 시점 스냅샷을 끝까지 보므로 재고와 이력이 같은 시점이 된다.
         DetailSnapshot snapshot = readOnly(TransactionDefinition.ISOLATION_REPEATABLE_READ, () -> {
-            List<Stock> stocks = stockRepository.findAllBySkuOrderByWarehouseCodeAsc(sku).stream()
-                    .filter(stock -> warehouseCodes.isEmpty() || warehouseCodes.contains(stock.getWarehouseCode()))
-                    .toList();
+            String warehouseCode = warehouseCodes.isEmpty() ? null : warehouseCodes.getFirst();
+            List<StockRepository.WarehouseStockRow> rows = stockRepository.findItemStocks(sku, warehouseCode);
+            List<Stock> stocks = rows.stream().map(StockRepository.WarehouseStockRow::getStock).toList();
             if (stocks.isEmpty()) {
-                return null;  // 범위 안에 재고 없음 -> 아래에서 404 (이력, 창고명은 조회하지 않는다)
+                return null;  // 범위 안에 재고 없음 -> 아래에서 404 (이력은 조회하지 않는다)
             }
             // 이력은 재고 행이 있는 창고에만 생긴다 -> 위에서 찾은 창고들의 이력만
             List<String> stockWarehouseCodes = stocks.stream().map(Stock::getWarehouseCode).toList();
             List<StockMovement> movements = stockMovementRepository
                     .findTop5BySkuAndWarehouseCodeInOrderByCreatedAtDescIdDesc(sku, stockWarehouseCodes);
-            return new DetailSnapshot(stocks, movements, warehouseNames());
+            Map<String, String> names = rows.stream().collect(Collectors.toMap(
+                    row -> row.getStock().getWarehouseCode(), StockRepository.WarehouseStockRow::getWarehouseName));
+            return new DetailSnapshot(stocks, movements, names);
         });
         if (snapshot == null) {
             throw new BusinessException(ErrorCode.STOCK_NOT_FOUND);

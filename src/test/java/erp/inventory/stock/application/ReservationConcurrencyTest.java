@@ -88,6 +88,32 @@ public class ReservationConcurrencyTest {
     }
 
     @Test
+    @DisplayName("일부 품목의 예약 수량이 부족하면 전체 출고를 롤백하고 복구 후 한 번만 반영한다")
+    void atomicConfirmation() {
+        receive(ref("IN-MIX"), List.of("PART-A", "PART-B"), 10);
+        long id = reservationService.reserve(new ReservationRequest(ref("MIX"), warehouse, "HQ001", List.of(
+                new ReservationItemRequest("PART-B", 2), new ReservationItemRequest("PART-A", 3))))
+                .response().reservationId();
+        ReservationConfirmRequest confirm = new ReservationConfirmRequest("HQ001", null);
+        String update = "UPDATE stocks SET reserved_stock = ? WHERE warehouse_code = ? AND sku = 'PART-B'";
+        jdbcTemplate.update(update, 1, warehouse);
+        assertThatThrownBy(() -> reservationService.confirm(id, confirm)).isInstanceOf(IllegalStateException.class);
+        assertThat(currentStock("PART-A")).isEqualTo(10);
+        assertThat(reservedStock("PART-A")).isEqualTo(3);
+
+        jdbcTemplate.update(update, 2, warehouse);
+        reservationService.confirm(id, confirm);
+        reservationService.confirm(id, confirm);
+        assertThat(currentStock("PART-A")).isEqualTo(7);
+        assertThat(currentStock("PART-B")).isEqualTo(8);
+        assertThat(reservedStock("PART-A")).isZero();
+        assertThat(reservedStock("PART-B")).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM stock_movements WHERE reference_no = ? AND movement_type = 'OUTBOUND'",
+                Integer.class, ref("MIX"))).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("가용 10개에 7개 예약 두 건이 동시에 오면 뒤 요청은 기다렸다가 재고 부족으로 거부된다")
     void concurrentReservationsCompeteForStock() throws Exception {
         executor = Executors.newSingleThreadExecutor();

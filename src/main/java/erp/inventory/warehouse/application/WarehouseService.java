@@ -32,6 +32,11 @@ public class WarehouseService {
 
     private final WarehouseRepository warehouseRepository;
 
+    public String getSupplyCode(String branchCode) {
+        return warehouseRepository.findActiveSupplyCode(branchCode)
+                .orElseThrow(() -> new BusinessException(ErrorCode.WAREHOUSE_NOT_FOUND));
+    }
+
     // W2. 창고 목록 조회: 통합 검색(창고명, 코드), 유형, 활성 여부 필터 + 정렬
     // 창고는 수십 개(현재 85개)라서 전부 읽고 메모리에서 거르고 정렬한다 (재고 목록 S1과 같은 방식)
     // 페이지는 나누지 않고 배열로 응답한다: 다른 화면의 창고 드롭다운과 배포 확인(data가 배열)이 이 형식을 쓴다

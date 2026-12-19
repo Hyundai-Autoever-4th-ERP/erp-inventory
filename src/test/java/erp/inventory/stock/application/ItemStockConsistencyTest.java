@@ -78,7 +78,7 @@ class ItemStockConsistencyTest {
             Object stocks = realRepository.answer(invocation);
             commitInboundInAnotherThread();
             return stocks;
-        }).when(stockRepository).findAllBySkuOrderByWarehouseCodeAsc(SKU);
+        }).when(stockRepository).findItemStocks(SKU, null);
 
         ItemStockResponse first = stockService.getItemStocks(hqUser, SKU);
         assertThat(first.totalCurrentStock()).isEqualTo(10);
