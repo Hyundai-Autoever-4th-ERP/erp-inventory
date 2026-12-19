@@ -125,20 +125,22 @@ public class ReservationService {
             throw new BusinessException(ErrorCode.REFERENCE_NO_CONFLICT);
         }
 
-        // 3. 재고 행 락 (sku 순) -> 예약 재고와 현재고를 함께 감소 + 출고 이력
+        // 일부 품목만 반영되면 출고 번호 선점과 차감을 모두 롤백한다.
         Map<String, Integer> quantityBySku = reservation.quantityBySku();
+        // 일괄 갱신 후 영속성 컨텍스트가 초기화되므로 예약 상태도 같은 트랜잭션에서 먼저 반영한다.
+        reservation.confirm();
+        int updated = stockRepository.deductReservedStock(reservationId, reservation.getWarehouseCode());
+        if (quantityBySku.isEmpty() || updated != quantityBySku.size()) {
+            throw new IllegalStateException("예약 품목과 출고 가능한 재고가 일치하지 않습니다.");
+        }
         List<StockMovement> movements = new ArrayList<>();
-        for (Stock stock : lockReservedStocks(reservation.getWarehouseCode(), quantityBySku)) {
-            int quantity = quantityBySku.get(stock.getSku());
-            stock.confirmReservation(quantity);
+        for (Map.Entry<String, Integer> item : quantityBySku.entrySet()) {
             movements.add(StockMovement.outbound(
-                    reservation.getWarehouseCode(), stock.getSku(), quantity,
+                    reservation.getWarehouseCode(), item.getKey(), item.getValue(),
                     reservation.getReferenceNo(), request.performedBy(), request.performedByName()));
         }
         stockMovementRepository.saveAll(movements);
 
-        // 4. 상태 변경 (RESERVED -> CONFIRMED)
-        reservation.confirm();
         return ReservationResponse.from(reservation);
     }
 
