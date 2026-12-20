@@ -157,6 +157,12 @@ class BranchInboundControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.items[0].shippedQuantity").value(4));
 
+        receive("SO-I6-004", BRANCH, items(4, null)).andExpect(status().isOk());
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT quantity_change FROM stock_movements
+                WHERE reference_no = 'SO-I6-004' ORDER BY id
+                """, Integer.class)).containsExactly(-4, 4);
+        assertThat(currentStock(HQ, "TEST-PART-A")).isEqualTo(96);
         assertThat(currentStock(BRANCH, "TEST-PART-A")).isEqualTo(4);
     }
 

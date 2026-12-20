@@ -171,12 +171,12 @@ public class InboundService {
                     warehouseCode, sku, quantity, referenceNo, performedBy, performedByName));
         }
         // 같은 TreeMap 순서로 품목과 수량을 짝지어 한 번에 반영한다.
-        int updated = stockRepository.addInboundQuantities(warehouseCode,
-                quantityBySku.keySet().toArray(String[]::new), quantityBySku.values().toArray(Integer[]::new));
+        int updated = stockRepository.addInboundWithHistory(warehouseCode,
+                quantityBySku.keySet().toArray(String[]::new), quantityBySku.values().toArray(Integer[]::new),
+                referenceNo, performedBy, movements.getFirst().getPerformedByName());
         if (updated != quantityBySku.size()) {
             throw new IllegalStateException("재고 반영 건수가 입고 품목 수와 일치하지 않습니다.");
         }
-        stockMovementRepository.saveAll(movements);
         return movements;
     }
 
