@@ -7,8 +7,6 @@ import erp.inventory.stock.application.dto.reservation.ReservationItemRequest;
 import erp.inventory.stock.application.dto.reservation.ReservationRequest;
 import erp.inventory.stock.application.dto.reservation.ReservationResponse;
 import erp.inventory.stock.application.dto.reservation.ReservationResult;
-import erp.inventory.stock.domain.movement.StockMovement;
-import erp.inventory.stock.domain.movement.StockMovementRepository;
 import erp.inventory.stock.domain.receipt.OutboundReceiptRepository;
 import erp.inventory.stock.domain.reservation.Reservation;
 import erp.inventory.stock.domain.reservation.ReservationRepository;
@@ -24,7 +22,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.ArrayList;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -52,7 +49,6 @@ public class ReservationService {
 
     private final ReservationRepository reservationRepository;
     private final StockRepository stockRepository;
-    private final StockMovementRepository stockMovementRepository;
     private final OutboundReceiptRepository outboundReceiptRepository;
     private final WarehouseRepository warehouseRepository;
 
@@ -129,18 +125,13 @@ public class ReservationService {
         Map<String, Integer> quantityBySku = reservation.quantityBySku();
         // 일괄 갱신 후 영속성 컨텍스트가 초기화되므로 예약 상태도 같은 트랜잭션에서 먼저 반영한다.
         reservation.confirm();
-        int updated = stockRepository.deductReservedStock(reservationId, reservation.getWarehouseCode());
+        String name = request.performedByName();
+        int updated = stockRepository.deductReservedWithHistory(reservationId, reservation.getWarehouseCode(),
+                reservation.getReferenceNo(), request.performedBy(),
+                name == null || name.isBlank() ? null : name.strip());
         if (quantityBySku.isEmpty() || updated != quantityBySku.size()) {
             throw new IllegalStateException("예약 품목과 출고 가능한 재고가 일치하지 않습니다.");
         }
-        List<StockMovement> movements = new ArrayList<>();
-        for (Map.Entry<String, Integer> item : quantityBySku.entrySet()) {
-            movements.add(StockMovement.outbound(
-                    reservation.getWarehouseCode(), item.getKey(), item.getValue(),
-                    reservation.getReferenceNo(), request.performedBy(), request.performedByName()));
-        }
-        stockMovementRepository.saveAll(movements);
-
         return ReservationResponse.from(reservation);
     }
 
