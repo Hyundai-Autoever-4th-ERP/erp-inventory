@@ -47,17 +47,28 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     // 출고와 같은 DB 정렬 순서로 잠근다. 재고가 있으면 잠금을 얻은 시점의 수량에 더한다.
     @Modifying
     @Query(value = """
-            INSERT INTO stocks (sku, warehouse_code, current_stock, reserved_stock, safety_stock)
-            SELECT incoming.sku, :warehouseCode, incoming.quantity, 0, 0
-            FROM unnest(CAST(:skus AS text[]), CAST(:quantities AS integer[])) AS incoming(sku, quantity)
-            ORDER BY incoming.sku
-            ON CONFLICT (warehouse_code, sku) DO UPDATE
-            SET current_stock = stocks.current_stock + EXCLUDED.current_stock
+            WITH incoming AS (
+                SELECT * FROM unnest(CAST(:skus AS text[]), CAST(:quantities AS integer[])) AS i(sku, quantity)
+            ), added AS (
+                INSERT INTO stocks (sku, warehouse_code, current_stock, reserved_stock, safety_stock)
+                SELECT sku, :warehouseCode, quantity, 0, 0 FROM incoming ORDER BY sku
+                ON CONFLICT (warehouse_code, sku) DO UPDATE
+                SET current_stock = stocks.current_stock + EXCLUDED.current_stock
+                RETURNING sku, warehouse_code
+            )
+            INSERT INTO stock_movements (sku, warehouse_code, quantity_change, movement_type,
+                                         reference_no, performed_by, performed_by_name, created_at)
+            SELECT a.sku, a.warehouse_code, i.quantity, 'INBOUND',
+                   :referenceNo, :performedBy, :performedByName, statement_timestamp()
+            FROM added a JOIN incoming i ON i.sku = a.sku
+            ORDER BY a.sku
             """, nativeQuery = true)
-    int addInboundQuantities(@Param("warehouseCode") String warehouseCode,
-                             @Param("skus") String[] skus, @Param("quantities") Integer[] quantities);
+    int addInboundWithHistory(@Param("warehouseCode") String warehouseCode,
+                              @Param("skus") String[] skus, @Param("quantities") Integer[] quantities,
+                              @Param("referenceNo") String referenceNo, @Param("performedBy") String performedBy,
+                              @Param("performedByName") String performedByName);
 
-    // 입고와 같은 SKU 순으로 잠그고 예약 수량과 현재고를 함께 차감한다.
+    // 실제로 차감한 행만 이력에 넣는다. 호출자가 이력 건수를 예약 품목 수와 대조한다.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = """
             WITH locked AS (
@@ -67,15 +78,24 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
                 WHERE i.reservation_id = :reservationId AND s.warehouse_code = :warehouseCode
                 ORDER BY s.sku
                 FOR NO KEY UPDATE OF s
+            ), deducted AS (
+                UPDATE stocks s
+                SET current_stock = s.current_stock - l.quantity,
+                    reserved_stock = s.reserved_stock - l.quantity
+                FROM locked l
+                WHERE s.id = l.id AND s.reserved_stock >= l.quantity AND s.current_stock >= l.quantity
+                RETURNING s.sku, s.warehouse_code, l.quantity
             )
-            UPDATE stocks s
-            SET current_stock = s.current_stock - l.quantity,
-                reserved_stock = s.reserved_stock - l.quantity
-            FROM locked l
-            WHERE s.id = l.id AND s.reserved_stock >= l.quantity AND s.current_stock >= l.quantity
+            INSERT INTO stock_movements (sku, warehouse_code, quantity_change, movement_type,
+                                         reference_no, performed_by, performed_by_name, created_at)
+            SELECT sku, warehouse_code, -quantity, 'OUTBOUND',
+                   :referenceNo, :performedBy, :performedByName, statement_timestamp()
+            FROM deducted ORDER BY sku
             """, nativeQuery = true)
-    int deductReservedStock(@Param("reservationId") Long reservationId,
-                            @Param("warehouseCode") String warehouseCode);
+    int deductReservedWithHistory(@Param("reservationId") Long reservationId,
+                                  @Param("warehouseCode") String warehouseCode,
+                                  @Param("referenceNo") String referenceNo, @Param("performedBy") String performedBy,
+                                  @Param("performedByName") String performedByName);
 
     // 한 창고의 여러 부품 재고를 sku 순으로 비관적 락 조회 (SELECT ... ORDER BY sku FOR UPDATE)
     // 모든 요청이 같은 순서(sku 오름차순)로 잠그므로 서로 엇갈려 기다리는 데드락이 생기지 않는다.
